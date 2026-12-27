@@ -1,0 +1,26 @@
+[project]
+name = "top-podcast-tracker"
+version = "0.1.0"
+description = "Personal Spotify Podcast Episode Dashboard & UK/US Top 20 Charts"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+    "starlette>=0.46.0",
+    "uvicorn>=0.34.0",
+    "jinja2>=3.1.6",
+    "httpx>=0.28.1",
+    "python-dotenv>=1.0.1",
+    "python-multipart>=0.0.20",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=8.3.5",
+    "pytest-asyncio>=0.25.3",
+]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+pythonpath = ["."]
+testpaths = ["tests"]

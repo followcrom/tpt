@@ -1,0 +1,116 @@
+<div id="feed-container" {% if oob %}hx-swap-oob="true"{% endif %}>
+  <div class="mb-4 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-400">
+    <div>
+      Showing <span class="font-semibold text-slate-200">{{ episodes | length }}</span>
+      latest episode{% if episodes | length != 1 %}s{% endif %}
+      across all followed shows
+    </div>
+    {% if settings.sync_interval_minutes > 0 %}
+      <span class="text-slate-500">Auto-sync every {{ settings.sync_interval_minutes }}m</span>
+    {% endif %}
+  </div>
+
+  {% if episodes %}
+    {% set missing_resume_points = episodes | selectattr('has_resume_point') | list | length == 0 %}
+    {% if missing_resume_points %}
+      <div class="mb-3 rounded-lg border border-amber-500/30 bg-amber-950/30 px-3.5 py-2.5 text-xs text-amber-200">
+        <strong>Played/Unplayed status unavailable:</strong> Spotify omitted <code>resume_point</code> for these episodes.
+        Make sure your Spotify token includes the <code>user-read-playback-position</code> scope, then click <strong>Sync Now</strong>.
+      </div>
+    {% endif %}
+
+    <div class="space-y-2.5">
+      {% for ep in episodes %}
+        <article class="group rounded-xl border border-slate-800/90 bg-slate-900/70 p-3.5 transition hover:border-slate-700 hover:bg-slate-900">
+          <div class="flex flex-col gap-3 sm:flex-row sm:items-center">
+            {# Artwork with automatic fallback if i.scdn.co is blocked #}
+            <div class="shrink-0">
+              <div class="relative flex h-14 w-14 items-center justify-center overflow-hidden rounded-lg border border-slate-800 bg-gradient-to-br {{ ep.show_name | artwork_gradient }} text-sm font-bold tracking-tight text-white/90 shadow-sm sm:h-16 sm:w-16">
+                <span aria-hidden="true">{{ ep.show_name | initials }}</span>
+                {% if ep.image_url %}
+                  <img
+                    src="{{ ep.image_url }}"
+                    alt="{{ ep.show_name }}"
+                    loading="lazy"
+                    referrerpolicy="no-referrer"
+                    onerror="this.remove()"
+                    class="absolute inset-0 h-full w-full object-cover"
+                  />
+                {% endif %}
+              </div>
+            </div>
+
+            {# Key Episode Info: Podcast name, Episode name, Release date (+ timeframe), Length #}
+            <div class="min-w-0 flex-1">
+              <div class="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
+                <span class="font-semibold text-spotify-400">{{ ep.show_name }}</span>
+                {% set status = ep.playback_status %}
+                {% if status == 'unplayed' %}
+                  <span class="inline-flex items-center gap-1 rounded-full border border-sky-500/30 bg-sky-500/10 px-2 py-0.5 text-[10px] font-medium text-sky-300">
+                    <span class="h-1.5 w-1.5 rounded-full bg-sky-400"></span>
+                    Unplayed
+                  </span>
+                {% elif status == 'in_progress' %}
+                  <span class="inline-flex items-center gap-1 rounded-full border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 text-[10px] font-medium text-amber-300">
+                    <span class="h-1.5 w-1.5 rounded-full bg-amber-400"></span>
+                    In Progress · {{ ep.remaining_ms | duration }} left
+                  </span>
+                {% elif status == 'played' %}
+                  <span class="inline-flex items-center gap-1 rounded-full border border-slate-700 bg-slate-800/80 px-2 py-0.5 text-[10px] font-medium text-slate-400">
+                    <svg class="h-2.5 w-2.5 text-emerald-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5">
+                      <path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7" />
+                    </svg>
+                    Played
+                  </span>
+                {% endif %}
+              </div>
+
+              <h3 class="mt-1 text-sm font-semibold leading-snug text-slate-100 group-hover:text-white sm:text-base">
+                {{ ep.name }}
+              </h3>
+
+              <div class="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-slate-400">
+                <time datetime="{{ ep.release_date }}">{{ ep.release_date | release_date }}</time>
+                <span class="text-slate-600">•</span>
+                <span>{{ ep.duration_ms | duration }}</span>
+              </div>
+            </div>
+
+            {# Actions: Add to Episodes + Open in Spotify #}
+            <div class="flex shrink-0 flex-wrap items-center gap-2 sm:justify-end">
+              {% with episode_id=ep.id, saved=ep.saved_to_episodes, save_error='', show_token_prompt_oob=false %}
+                {% include "partials/save_episode_button.html" %}
+              {% endwith %}
+
+              {% if ep.external_url %}
+                <a
+                  href="{{ ep.external_url }}"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  class="inline-flex items-center gap-1.5 rounded-lg border border-spotify-500/30 bg-spotify-500/10 px-3 py-1.5 text-xs font-medium text-spotify-400 transition hover:border-spotify-500/60 hover:bg-spotify-500/20 hover:text-emerald-300"
+                >
+                  <svg class="h-3.5 w-3.5" viewBox="0 0 24 24" fill="currentColor">
+                    <path d="M12 0C5.373 0 0 5.373 0 12s5.373 12 12 12 12-5.373 12-12S18.627 0 12 0zm5.502 17.31a.747.747 0 01-1.028.248c-2.815-1.72-6.36-2.109-10.533-1.155a.748.748 0 11-.333-1.458c4.568-1.044 8.487-.595 11.646 1.337a.748.748 0 01.248 1.028zm1.468-3.266a.935.935 0 01-1.287.308c-3.223-1.981-8.136-2.555-11.948-1.398a.936.936 0 11-.543-1.791c4.355-1.321 9.77-.681 13.47 1.594a.936.936 0 01.308 1.287zm.126-3.401c-3.864-2.295-10.239-2.506-13.928-1.386a1.123 1.123 0 11-.651-2.15c4.234-1.285 11.275-1.037 15.724 1.605a1.123 1.123 0 11-1.145 1.931z"/>
+                  </svg>
+                  Open in Spotify
+                </a>
+              {% endif %}
+            </div>
+          </div>
+        </article>
+      {% endfor %}
+    </div>
+  {% else %}
+    <div class="rounded-xl border border-dashed border-slate-800 bg-slate-900/40 px-6 py-14 text-center">
+      <div class="mx-auto mb-3 flex h-11 w-11 items-center justify-center rounded-full bg-slate-800 text-slate-400">
+        <svg class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8">
+          <path stroke-linecap="round" stroke-linejoin="round" d="M19 11a7 7 0 01-7 7m0 0a7 7 0 01-7-7m7 7v4m0 0H8m4 0h4m-4-8a3 3 0 01-3-3V5a3 3 0 116 0v6a3 3 0 01-3 3z" />
+        </svg>
+      </div>
+      <h3 class="text-sm font-semibold text-slate-200">No podcasts synced yet</h3>
+      <p class="mt-1 text-xs text-slate-400">
+        Click <strong class="text-slate-200">Sync Now</strong> above to pull your followed Spotify shows and latest episodes.
+      </p>
+    </div>
+  {% endif %}
+</div>

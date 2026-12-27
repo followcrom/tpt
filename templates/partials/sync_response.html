@@ -1,0 +1,34 @@
+{# Primary target (#sync-toast) + OOB updates for status bar, token prompt, show filter, feed, and charts #}
+<div id="sync-toast" class="mb-4">
+  {% if sync_result %}
+    {% if sync_result.ok %}
+      <div class="flex items-center justify-between gap-3 rounded-lg border border-emerald-500/30 bg-emerald-950/40 px-4 py-2.5 text-xs text-emerald-200">
+        <span>
+          {% if token_saved %}Token updated! {% endif %}
+          Synced <strong>{{ sync_result.shows_synced }}</strong> shows,
+          <strong>{{ sync_result.episodes_synced }}</strong> feed episodes, and
+          <strong>{{ sync_result.saved_episodes_synced }}</strong> Your Episodes.
+          {% if sync_result.charts_error %}
+            <span class="text-amber-300"> (Charts unavailable: {{ sync_result.charts_error }})</span>
+          {% endif %}
+        </span>
+        <button type="button" onclick="this.parentElement.remove()" class="text-emerald-300/70 hover:text-emerald-200">✕</button>
+      </div>
+    {% elif not sync_result.token_expired %}
+      <div class="flex items-center justify-between gap-3 rounded-lg border border-rose-500/40 bg-rose-950/40 px-4 py-2.5 text-xs text-rose-200">
+        <span><strong>Sync failed:</strong> {{ sync_result.error_message }}</span>
+        <button type="button" onclick="this.parentElement.remove()" class="text-rose-300/70 hover:text-rose-200">✕</button>
+      </div>
+    {% endif %}
+  {% endif %}
+</div>
+
+<span id="tab-count-your-episodes" hx-swap-oob="true" class="ml-1.5 rounded-full bg-slate-800 px-2 py-0.5 text-[11px] font-medium text-slate-300">{{ saved_episodes | length }}</span>
+
+{% with oob=true %}
+  {% include "partials/status_bar.html" %}
+  {% include "partials/token_prompt.html" %}
+  {% include "partials/feed.html" %}
+  {% include "partials/your_episodes.html" %}
+  {% include "partials/charts.html" %}
+{% endwith %}

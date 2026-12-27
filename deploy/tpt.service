@@ -1,0 +1,24 @@
+# systemd service unit for Top Podcast Tracker
+# Copy to /etc/systemd/system/tpt.service, adjust User and paths, then:
+#   sudo systemctl daemon-reload
+#   sudo systemctl enable --now tpt
+
+[Unit]
+Description=Top Podcast Tracker (Spotify Podcast Dashboard)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=www-data
+Group=www-data
+WorkingDirectory=/opt/top-podcast-tracker
+EnvironmentFile=/opt/top-podcast-tracker/.env
+ExecStart=/opt/top-podcast-tracker/.venv/bin/uvicorn app.main:app --host 127.0.0.1 --port 8000
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

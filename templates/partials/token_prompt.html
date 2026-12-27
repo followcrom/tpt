@@ -1,0 +1,71 @@
+<div id="token-prompt-slot" {% if oob %}hx-swap-oob="true"{% endif %}>
+  {% if show_token_prompt %}
+    <div class="mb-6 rounded-xl border border-amber-500/40 bg-amber-950/30 p-4 sm:p-5 shadow-lg shadow-amber-950/20">
+      <div class="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+        <div class="space-y-1">
+          <div class="flex items-center gap-2">
+            <span class="inline-flex h-6 w-6 items-center justify-center rounded-full bg-amber-500/20 text-amber-300">
+              <svg class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M12 9v2m0 4h.01M5.07 19h13.86c1.54 0 2.5-1.67 1.73-3L13.73 4c-.77-1.33-2.69-1.33-3.46 0L3.34 16c-.77 1.33.19 3 1.73 3z" />
+              </svg>
+            </span>
+            <h2 class="text-sm font-semibold text-amber-200">
+              Spotify Access Token Required (Manual Firewall Mode)
+            </h2>
+          </div>
+          <p class="text-xs leading-relaxed text-amber-100/80">
+            {% if sync_state.last_sync_status == 'token_expired' and sync_state.last_sync_error %}
+              {{ sync_state.last_sync_error }}
+            {% else %}
+              <code>AUTH_MODE=manual</code> never contacts <code>accounts.spotify.com</code>.
+              Spotify access tokens expire after 60 minutes — mint a fresh token off-network and paste it below to sync immediately without restarting the server.
+            {% endif %}
+          </p>
+        </div>
+        {% if manual_prompt_dismissible %}
+          <button
+            type="button"
+            hx-get="/auth/manual-token/dismiss"
+            hx-target="#token-prompt-slot"
+            hx-swap="outerHTML"
+            class="self-start rounded-md px-2 py-1 text-xs text-amber-300/80 hover:bg-amber-500/10 hover:text-amber-200"
+          >
+            Dismiss
+          </button>
+        {% endif %}
+      </div>
+
+      {% if token_form_error %}
+        <p class="mt-2 rounded-lg border border-rose-500/40 bg-rose-950/50 px-3 py-2 text-xs text-rose-200">
+          {{ token_form_error }}
+        </p>
+      {% endif %}
+
+      <form
+        hx-post="/auth/manual-token"
+        hx-target="#sync-toast"
+        hx-swap="outerHTML"
+        class="mt-3 flex flex-col gap-2.5 sm:flex-row"
+      >
+        <input
+          type="password"
+          name="access_token"
+          required
+          autocomplete="off"
+          placeholder="Paste fresh SPOTIFY_ACCESS_TOKEN (Bearer prefix optional)..."
+          class="flex-1 rounded-lg border border-amber-500/30 bg-slate-950/90 px-3 py-2 text-xs text-slate-100 placeholder-slate-500 focus:border-amber-400 focus:outline-none focus:ring-1 focus:ring-amber-400"
+        />
+        <button
+          type="submit"
+          class="inline-flex items-center justify-center gap-2 rounded-lg bg-amber-400 px-4 py-2 text-xs font-semibold text-slate-950 transition hover:bg-amber-300"
+        >
+          <svg class="htmx-indicator h-3.5 w-3.5 animate-spin" viewBox="0 0 24 24" fill="none">
+            <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
+            <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v4a4 4 0 00-4 4H4z"></path>
+          </svg>
+          <span>Save Token &amp; Sync</span>
+        </button>
+      </form>
+    </div>
+  {% endif %}
+</div>
