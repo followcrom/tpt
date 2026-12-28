@@ -1,7 +1,12 @@
-# systemd service unit for Top Podcast Tracker
-# Copy to /etc/systemd/system/tpt.service, adjust User and paths, then:
+# systemd service unit for Top Podcast Tracker (Ubuntu VPS)
+#
+# Install:
+#   sudo cp /opt/tpt/deploy/tpt.service /etc/systemd/system/tpt.service
 #   sudo systemctl daemon-reload
 #   sudo systemctl enable --now tpt
+#
+# Adjust User/Group and WorkingDirectory if you deploy under another user or path.
+# Set APP_PORT in /opt/tpt/.env to match an unused port on your VM (and Nginx proxy_pass).
 
 [Unit]
 Description=Top Podcast Tracker (Spotify Podcast Dashboard)
@@ -10,11 +15,13 @@ Wants=network-online.target
 
 [Service]
 Type=simple
-User=www-data
-Group=www-data
-WorkingDirectory=/opt/top-podcast-tracker
-EnvironmentFile=/opt/top-podcast-tracker/.env
-ExecStart=/opt/top-podcast-tracker/.venv/bin/uvicorn app.main:app --host 127.0.0.1 --port 8000
+User=followcrom
+Group=followcrom
+WorkingDirectory=/opt/tpt
+Environment=APP_HOST=127.0.0.1
+Environment=APP_PORT=8001
+EnvironmentFile=/opt/tpt/.env
+ExecStart=/opt/tpt/.venv/bin/uvicorn app.main:app --host ${APP_HOST} --port ${APP_PORT} --proxy-headers --forwarded-allow-ips=127.0.0.1
 Restart=on-failure
 RestartSec=5
 NoNewPrivileges=true

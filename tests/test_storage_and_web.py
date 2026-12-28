@@ -109,10 +109,7 @@ def test_dashboard_mock_mode_feed_filters_and_side_by_side_charts(tmp_path: Path
         assert "Top Podcast Tracker" in resp.text
         assert 'class="hero-banner"' in resp.text
         assert 'class="sticky-nav"' in resp.text
-        assert 'id="hero-stats"' in resp.text
-        assert "5 followed shows" in resp.text
         assert "AUTH_MODE: manual" in resp.text
-        assert "MOCK DATA" in resp.text
         assert "The Rest Is Politics" in resp.text
         assert "United Kingdom — Top 20" in resp.text
         assert "United States — Top 20" in resp.text

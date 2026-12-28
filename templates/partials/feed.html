@@ -170,7 +170,6 @@
 
 {% if sync_your_episodes_oob %}
   {% with oob=true, sync_feed_oob=false, show_token_prompt_oob=false %}
-    {% include "partials/hero_stats.html" %}
     {% include "partials/your_episodes.html" %}
   {% endwith %}
 {% endif %}

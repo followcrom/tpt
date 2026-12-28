@@ -1,7 +1,7 @@
 [project]
 name = "top-podcast-tracker"
 version = "0.1.0"
-description = "Personal Spotify Podcast Episode Dashboard & UK/US Top 20 Charts"
+description = "Never miss a moment of content!"
 readme = "README.md"
 requires-python = ">=3.10"
 dependencies = [
