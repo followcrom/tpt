@@ -553,3 +553,45 @@ async def test_spotify_client_play_episode_no_devices_and_premium_errors() -> No
         client = SpotifyClient(auth=auth, http_client=http_client)
         with pytest.raises(SpotifyAPIError, match="Spotify Premium is required"):
             await client.play_episode("ep123")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("via_device_fallback", [False, True])
+@pytest.mark.parametrize(
+    ("reason", "expected", "blames_scope"),
+    [
+        ("Player command failed: Restriction violated", "Spotify said: Player command failed: Restriction violated", False),
+        ("", "may be for subscribers only", False),
+        ("Insufficient client scope", "user-modify-playback-state", True),
+    ],
+)
+async def test_spotify_client_play_episode_forbidden_reasons(
+    caplog: pytest.LogCaptureFixture,
+    reason: str,
+    expected: str,
+    blames_scope: bool,
+    via_device_fallback: bool,
+) -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/v1/me/player/devices":
+            return httpx.Response(200, json={"devices": [{"id": "dev1", "name": "Phone"}]})
+        if via_device_fallback and "device_id" not in request.url.params:
+            return httpx.Response(404, json={"error": {"status": 404, "message": "No active device"}})
+        if not reason:
+            return httpx.Response(403)
+        return httpx.Response(403, json={"error": {"status": 403, "message": reason}})
+
+    auth = ManualAuthProvider(initial_token="valid-token")
+    async with httpx.AsyncClient(
+        base_url="https://api.spotify.com",
+        transport=httpx.MockTransport(handler),
+    ) as http_client:
+        client = SpotifyClient(auth=auth, http_client=http_client)
+        with pytest.raises(SpotifyAPIError) as excinfo:
+            await client.play_episode("ep123")
+
+    assert excinfo.value.status_code == 403
+    assert expected in str(excinfo.value)
+    assert ("scope" in str(excinfo.value)) is blames_scope
+    assert "ep123" in caplog.text
+    assert (reason or "no reason given") in caplog.text

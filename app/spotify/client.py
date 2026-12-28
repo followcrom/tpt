@@ -26,9 +26,30 @@ SPOTIFY_API_BASE_URL = "https://api.spotify.com"
 class SpotifyAPIError(Exception):
     """Raised when api.spotify.com returns a non-retryable error."""
 
-    def __init__(self, message: str, status_code: int | None = None) -> None:
+    def __init__(self, message: str, status_code: int | None = None, detail: str = "") -> None:
         super().__init__(message)
         self.status_code = status_code
+        self.detail = detail  # Spotify's own error message, when it sent one
+
+
+def _playback_forbidden_error(exc: SpotifyAPIError, episode_id: str) -> SpotifyAPIError:
+    """Translate a 403 from the play endpoint into a message that names the real cause."""
+    reason = exc.detail.strip()
+    logger.warning("Spotify refused playback of episode %s (403): %s", episode_id, reason or "no reason given")
+
+    lowered = reason.lower()
+    if "premium" in lowered:
+        message = "Spotify Premium is required to start remote playback."
+    elif "scope" in lowered or "permission" in lowered:
+        message = (
+            "Missing 'user-modify-playback-state' scope. "
+            "Reconnect Spotify or mint a token with playback control."
+        )
+    else:
+        message = "Spotify refused to play this episode. It may be for subscribers only."
+        if reason:
+            message += f" (Spotify said: {reason})"
+    return SpotifyAPIError(message, status_code=403, detail=reason)
 
 
 def _pick_image_url(images: list[dict[str, Any]] | None) -> str:
@@ -148,6 +169,7 @@ class SpotifyClient:
                 raise SpotifyAPIError(
                     f"Spotify API error ({response.status_code}) on {path}: {detail}",
                     status_code=response.status_code,
+                    detail=detail,
                 )
 
             if not response.content or not response.content.strip():
@@ -374,15 +396,7 @@ class SpotifyClient:
                 return ""
             except SpotifyAPIError as exc:
                 if exc.status_code == 403:
-                    if "premium" in str(exc).lower():
-                        raise SpotifyAPIError(
-                            "Spotify Premium is required to start remote playback.",
-                            status_code=403,
-                        ) from exc
-                    raise SpotifyAPIError(
-                        "Missing 'user-modify-playback-state' scope. Reconnect Spotify or mint a token with playback control.",
-                        status_code=403,
-                    ) from exc
+                    raise _playback_forbidden_error(exc, episode_id) from exc
 
                 if exc.status_code != 404:
                     raise
@@ -423,15 +437,7 @@ class SpotifyClient:
                     )
                 except SpotifyAPIError as retry_exc:
                     if retry_exc.status_code == 403:
-                        if "premium" in str(retry_exc).lower():
-                            raise SpotifyAPIError(
-                                "Spotify Premium is required to start remote playback.",
-                                status_code=403,
-                            ) from retry_exc
-                        raise SpotifyAPIError(
-                            "Missing 'user-modify-playback-state' scope. Reconnect Spotify or mint a token with playback control.",
-                            status_code=403,
-                        ) from retry_exc
+                        raise _playback_forbidden_error(retry_exc, episode_id) from retry_exc
                     raise
                 return device_name
 

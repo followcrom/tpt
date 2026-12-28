@@ -77,14 +77,16 @@ ss -tlnp
 ```
 Pick an unused port (e.g. `8001`).
 
-### 3. Clone & Install with `uv`
+### 3. Clone & Install (pip + venv)
 ```bash
 sudo mkdir -p /opt/tpt && sudo chown "$USER:$USER" /opt/tpt
 git clone https://github.com/followcrom/tpt.git /opt/tpt
 cd /opt/tpt
-uv sync --no-dev
+python3 -m venv .venv
+.venv/bin/pip install --upgrade pip
+.venv/bin/pip install -r requirements.txt
 ```
-*(If `uv` isn't installed yet on the VM: `curl -LsSf https://astral.sh/uv/install.sh | sh`.)*
+*(If `python3 -m venv` complains about `ensurepip`, run `sudo apt-get install -y python3-venv` first. If you have `uv` installed on the VM, you can run `uv sync --no-dev` instead.)*
 
 ### 4. Configure `.env`
 ```bash
@@ -135,7 +137,7 @@ This requests `user-library-read`, `user-library-modify`, `user-read-playback-po
 
 ### Updating Later
 ```bash
-cd /opt/tpt && git pull && uv sync --no-dev && sudo systemctl restart tpt
+cd /opt/tpt && git pull && .venv/bin/pip install -r requirements.txt && sudo systemctl restart tpt
 ```
 
 ---
