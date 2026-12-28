@@ -1,0 +1,594 @@
+/* ==========================================================================
+   Top Podcast Tracker — Compact Inbox Styles (Option A)
+   Edit any variable below or rule directly; refresh your browser to see
+   changes (no build step required).
+   ========================================================================== */
+
+:root {
+  /* Hero banner & sticky navigation */
+  --hero-glow: rgba(29, 185, 84, 0.16);
+  --hero-border: rgba(30, 41, 59, 0.85);
+  --hero-title-size: 1.65rem;
+  --sticky-nav-bg: rgba(2, 6, 23, 0.86);
+
+  /* Inbox container & rows */
+  --inbox-bg: rgba(15, 23, 42, 0.72);
+  --inbox-row-alt: rgba(30, 41, 59, 0.42);
+  --inbox-row-hover: rgba(51, 65, 85, 0.45);
+  --inbox-border: #1e293b;
+  --inbox-radius: 0.75rem;
+  --inbox-row-padding-y: 0.65rem;
+  --inbox-row-padding-x: 0.9rem;
+
+  /* Artwork */
+  --inbox-art-size: 2.35rem;
+  --inbox-art-radius: 0.45rem;
+
+  /* Typography & colors */
+  --inbox-podcast-size: 0.85rem;
+  --inbox-podcast-weight: 600;
+  --inbox-podcast-color: #34d399;
+
+  --inbox-title-size: 0.925rem;
+  --inbox-title-weight: 500;
+  --inbox-title-color: #f8fafc;
+
+  --inbox-meta-size: 0.75rem;
+  --inbox-meta-color: #94a3b8;
+
+  /* Played & In-Progress colors */
+  --inbox-played-color: #64748b;
+  --inbox-success: #10b981;
+  --inbox-warning: #f59e0b;
+  --inbox-danger: #fb7185;
+}
+
+/* Single bordered inbox list */
+.episode-inbox {
+  background-color: var(--inbox-bg);
+  border: 1px solid var(--inbox-border);
+  border-radius: var(--inbox-radius);
+  overflow: hidden;
+}
+
+/* Individual row */
+.episode-row {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  padding: var(--inbox-row-padding-y) var(--inbox-row-padding-x);
+  border-bottom: 1px solid var(--inbox-border);
+  transition: background-color 140ms ease;
+}
+
+.episode-row:last-child {
+  border-bottom: none;
+}
+
+.episode-row:nth-child(even) {
+  background-color: var(--inbox-row-alt);
+}
+
+.episode-row:hover {
+  background-color: var(--inbox-row-hover);
+}
+
+/* Clickable check-circle (status + played toggle in one control) */
+.episode-check {
+  flex-shrink: 0;
+  width: 1.5rem;
+  height: 1.5rem;
+  border-radius: 9999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  padding: 0;
+  transition: transform 140ms ease, border-color 140ms ease, background-color 140ms ease, color 140ms ease;
+}
+
+.episode-check:hover {
+  transform: scale(1.06);
+}
+
+.episode-check:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
+.episode-check svg {
+  width: 0.85rem;
+  height: 0.85rem;
+}
+
+.episode-check--unplayed {
+  background-color: transparent;
+  border: 2px solid #334155;
+  color: transparent;
+}
+
+.episode-check--unplayed:hover {
+  border-color: var(--inbox-success);
+  color: var(--inbox-success);
+}
+
+.episode-check--in-progress {
+  border: none;
+  background: conic-gradient(var(--inbox-warning) var(--progress, 0%), #334155 0);
+  padding: 2.5px;
+}
+
+.episode-check__ring-inner {
+  width: 100%;
+  height: 100%;
+  border-radius: 9999px;
+  background-color: #0f172a;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.episode-check__ring-dot {
+  width: 0.375rem;
+  height: 0.375rem;
+  border-radius: 9999px;
+  background-color: var(--inbox-warning);
+}
+
+.episode-check--played {
+  border: none;
+  background-color: var(--inbox-success);
+  color: #022c22;
+}
+
+.episode-check--played:hover {
+  background-color: #34d399;
+}
+
+/* Compact artwork tile */
+.episode-art {
+  position: relative;
+  flex-shrink: 0;
+  width: var(--inbox-art-size);
+  height: var(--inbox-art-size);
+  border-radius: var(--inbox-art-radius);
+  border: 1px solid rgba(148, 163, 184, 0.16);
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 0.75rem;
+  font-weight: 700;
+  color: rgba(255, 255, 255, 0.92);
+  user-select: none;
+  transition: opacity 140ms ease;
+}
+
+.episode-art img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.episode-row--played .episode-art {
+  opacity: 0.45;
+}
+
+/* Main two-line text column */
+.episode-row__body {
+  flex: 1 1 0%;
+  min-width: 0;
+  text-align: left;
+}
+
+.episode-row__headline {
+  display: flex;
+  flex-direction: column;
+  gap: 0.1rem;
+  min-width: 0;
+}
+
+@media (min-width: 640px) {
+  .episode-row__headline {
+    flex-direction: row;
+    align-items: baseline;
+    gap: 0.45rem;
+  }
+}
+
+.episode-row__podcast {
+  margin: 0;
+  font-size: var(--inbox-podcast-size);
+  font-weight: var(--inbox-podcast-weight);
+  color: var(--inbox-podcast-color);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  flex-shrink: 0;
+  max-width: 100%;
+}
+
+@media (min-width: 640px) {
+  .episode-row__podcast {
+    max-width: 34%;
+  }
+}
+
+.episode-row__sep {
+  display: none;
+  color: #475569;
+  flex-shrink: 0;
+}
+
+@media (min-width: 640px) {
+  .episode-row__sep {
+    display: inline;
+  }
+}
+
+.episode-row__title {
+  margin: 0;
+  font-size: var(--inbox-title-size);
+  font-weight: var(--inbox-title-weight);
+  color: var(--inbox-title-color);
+  line-height: 1.35;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+
+/* Played typography */
+.episode-row--played .episode-row__podcast {
+  color: var(--inbox-played-color);
+}
+
+.episode-row--played .episode-row__title {
+  color: var(--inbox-played-color);
+  font-weight: 400;
+}
+
+/* Metadata lines: release date on its own line, length (+ progress) below */
+.episode-row__meta {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+  margin-top: 0.2rem;
+  font-size: var(--inbox-meta-size);
+  color: var(--inbox-meta-color);
+  font-variant-numeric: tabular-nums;
+}
+
+.episode-row__date {
+  margin: 0;
+  line-height: 1.35;
+}
+
+.episode-row__length {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.65rem;
+  margin: 0;
+  line-height: 1.35;
+}
+
+.episode-row--played .episode-row__meta {
+  color: var(--inbox-played-color);
+}
+
+.episode-inline-progress {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.episode-inline-progress__track {
+  width: 4.5rem;
+  height: 0.3rem;
+  border-radius: 9999px;
+  background-color: #334155;
+  overflow: hidden;
+  display: inline-block;
+}
+
+.episode-inline-progress__fill {
+  display: block;
+  height: 100%;
+  border-radius: 9999px;
+  background-color: var(--inbox-warning);
+}
+
+.episode-inline-progress__text {
+  color: #fbbf24;
+  font-weight: 500;
+}
+
+/* Right-side quiet icon actions */
+.episode-row__actions {
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+  flex-shrink: 0;
+}
+
+.episode-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 2rem;
+  height: 2rem;
+  border-radius: 0.5rem;
+  border: 1px solid transparent;
+  background: transparent;
+  color: #94a3b8;
+  cursor: pointer;
+  transition: background-color 140ms ease, color 140ms ease, border-color 140ms ease;
+}
+
+.episode-icon-btn:hover {
+  background-color: rgba(15, 23, 42, 0.75);
+  color: #f8fafc;
+}
+
+.episode-icon-btn:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
+}
+
+.episode-icon-btn--saved {
+  color: var(--inbox-success);
+}
+
+.episode-icon-btn--saved:hover {
+  color: var(--inbox-danger);
+  background-color: rgba(136, 19, 55, 0.35);
+}
+
+.episode-icon-btn--play:hover {
+  color: #1ed760;
+  background-color: rgba(29, 185, 84, 0.14);
+}
+
+.episode-icon-btn--playing {
+  color: #1ed760;
+  background-color: rgba(29, 185, 84, 0.16);
+  border-color: rgba(30, 215, 96, 0.35);
+}
+
+.episode-icon-btn--playing:hover {
+  color: #4ade80;
+  background-color: rgba(29, 185, 84, 0.24);
+}
+
+.episode-icon-btn--spotify:hover {
+  color: #1ed760;
+}
+
+.episode-icon-error {
+  display: block;
+  max-width: 12rem;
+  text-align: right;
+  font-size: 0.7rem;
+  color: #fda4af;
+}
+
+/* ==========================================================================
+   Hero Title Banner & Sticky Navigation Bar (Option 1)
+   ========================================================================== */
+
+.hero-banner {
+  border-bottom: 1px solid var(--hero-border);
+  background: radial-gradient(ellipse at top left, var(--hero-glow), transparent 58%), #020617;
+  padding: 1.75rem 0;
+}
+
+.hero-banner__inner {
+  display: flex;
+  align-items: center;
+  gap: 0.95rem;
+}
+
+.hero-banner__logo {
+  flex-shrink: 0;
+  width: 3rem;
+  height: 3rem;
+  border-radius: 0.9rem;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background-color: rgba(29, 185, 84, 0.14);
+  color: #34d399;
+  border: 1px solid rgba(52, 211, 153, 0.3);
+}
+
+.hero-banner__title {
+  margin: 0;
+  font-size: var(--hero-title-size);
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  line-height: 1.2;
+  color: #f8fafc;
+}
+
+.hero-banner__stats {
+  margin: 0.3rem 0 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem;
+  font-size: 0.78rem;
+  color: #94a3b8;
+  font-variant-numeric: tabular-nums;
+}
+
+.hero-banner__mock-pill {
+  margin-left: 0.25rem;
+  padding: 0.1rem 0.45rem;
+  border-radius: 9999px;
+  border: 1px solid rgba(139, 92, 246, 0.35);
+  background-color: rgba(139, 92, 246, 0.14);
+  color: #c4b5fd;
+  font-size: 0.68rem;
+  font-weight: 600;
+}
+
+/* Sticky nav bar (Tabs + Sync + Settings Popover) */
+.sticky-nav {
+  position: sticky;
+  top: 0;
+  z-index: 30;
+  border-bottom: 1px solid rgba(30, 41, 59, 0.9);
+  background-color: var(--sticky-nav-bg);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+}
+
+.sticky-nav__tabs {
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+  overflow-x: auto;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+.sticky-nav__tab {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  padding: 0.75rem 0.9rem;
+  font-size: 0.875rem;
+  font-weight: 600;
+  color: #94a3b8;
+  border: none;
+  border-bottom: 2px solid transparent;
+  background: transparent;
+  cursor: pointer;
+  transition: color 140ms ease, border-color 140ms ease;
+}
+
+.sticky-nav__tab:hover {
+  color: #e2e8f0;
+}
+
+.sticky-nav__tab--active {
+  color: #ffffff;
+  border-bottom-color: #1db954;
+}
+
+.sticky-nav__actions {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  flex-shrink: 0;
+  padding: 0.4rem 0;
+}
+
+/* Quiet Settings / Connection Popover */
+.status-menu {
+  position: relative;
+}
+
+.status-menu__trigger {
+  list-style: none;
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 2rem;
+  height: 2rem;
+  border-radius: 0.5rem;
+  border: 1px solid #334155;
+  background-color: rgba(15, 23, 42, 0.85);
+  color: #94a3b8;
+  cursor: pointer;
+  transition: color 140ms ease, border-color 140ms ease, background-color 140ms ease;
+}
+
+.status-menu__trigger::-webkit-details-marker {
+  display: none;
+}
+
+.status-menu__trigger:hover,
+.status-menu[open] .status-menu__trigger {
+  color: #f8fafc;
+  border-color: #475569;
+  background-color: #1e293b;
+}
+
+.status-menu__dot {
+  position: absolute;
+  top: -0.15rem;
+  right: -0.15rem;
+  width: 0.5rem;
+  height: 0.5rem;
+  border-radius: 9999px;
+  border: 1.5px solid #020617;
+}
+
+.status-menu__dot--manual {
+  background-color: #f59e0b;
+}
+
+.status-menu__dot--ok {
+  background-color: #10b981;
+}
+
+.status-menu__dot--error {
+  background-color: #f43f5e;
+}
+
+.status-menu__dot--mock {
+  background-color: #a78bfa;
+}
+
+.status-menu__panel {
+  position: absolute;
+  right: 0;
+  margin-top: 0.5rem;
+  width: 16rem;
+  border-radius: 0.75rem;
+  border: 1px solid #1e293b;
+  background-color: #0f172a;
+  padding: 0.75rem;
+  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.55);
+  z-index: 40;
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+}
+
+.status-menu__row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  font-size: 0.75rem;
+}
+
+.status-menu__label {
+  color: #64748b;
+}
+
+.status-menu__value {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+  font-weight: 500;
+}
+
+.status-menu__value--manual {
+  color: #fcd34d;
+}
+
+.status-menu__value--oauth {
+  color: #6ee7b7;
+}
+
+.status-menu__footer {
+  padding-top: 0.5rem;
+  border-top: 1px solid #1e293b;
+}

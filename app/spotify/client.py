@@ -82,6 +82,7 @@ class SpotifyClient:
         path: str,
         *,
         params: dict[str, Any] | None = None,
+        json_body: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         refreshed_after_401 = False
 
@@ -92,6 +93,7 @@ class SpotifyClient:
                     method,
                     path,
                     params=params,
+                    json=json_body,
                     headers={
                         "Authorization": f"Bearer {token}",
                         "Accept": "application/json",
@@ -344,6 +346,100 @@ class SpotifyClient:
 
         async with httpx.AsyncClient(base_url=SPOTIFY_API_BASE_URL, timeout=20.0) as client:
             await _remove(client)
+
+    async def play_episode(
+        self,
+        episode_id: str,
+        *,
+        position_ms: int | None = None,
+    ) -> str:
+        """Start playing an episode on the user's Spotify Connect device.
+
+        Requires Spotify Premium and the ``user-modify-playback-state`` scope
+        (plus ``user-read-playback-state`` for automatic fallback device discovery).
+        Returns the target device name if discovered, or an empty string.
+        """
+        payload: dict[str, Any] = {"uris": [f"spotify:episode:{episode_id}"]}
+        if position_ms is not None and position_ms > 0:
+            payload["position_ms"] = int(position_ms)
+
+        async def _play(client: httpx.AsyncClient) -> str:
+            try:
+                await self._request_json(
+                    client,
+                    "PUT",
+                    "/v1/me/player/play",
+                    json_body=payload,
+                )
+                return ""
+            except SpotifyAPIError as exc:
+                if exc.status_code == 403:
+                    if "premium" in str(exc).lower():
+                        raise SpotifyAPIError(
+                            "Spotify Premium is required to start remote playback.",
+                            status_code=403,
+                        ) from exc
+                    raise SpotifyAPIError(
+                        "Missing 'user-modify-playback-state' scope. Reconnect Spotify or mint a token with playback control.",
+                        status_code=403,
+                    ) from exc
+
+                if exc.status_code != 404:
+                    raise
+
+                # 404 NO_ACTIVE_DEVICE: look up available Spotify Connect devices and retry
+                try:
+                    devices_resp = await self._request_json(
+                        client,
+                        "GET",
+                        "/v1/me/player/devices",
+                    )
+                except SpotifyAPIError:
+                    devices_resp = {}
+
+                devices = [
+                    d
+                    for d in (devices_resp.get("devices") or [])
+                    if isinstance(d, dict) and d.get("id") and not d.get("is_restricted")
+                ]
+                if not devices:
+                    raise SpotifyAPIError(
+                        "No active Spotify device found. Open Spotify on your phone, browser, or desktop app first.",
+                        status_code=404,
+                    ) from exc
+
+                # Prefer an already-active device if present, otherwise pick the first available
+                target = next((d for d in devices if d.get("is_active")), devices[0])
+                device_id = str(target["id"])
+                device_name = str(target.get("name") or "")
+
+                try:
+                    await self._request_json(
+                        client,
+                        "PUT",
+                        "/v1/me/player/play",
+                        params={"device_id": device_id},
+                        json_body=payload,
+                    )
+                except SpotifyAPIError as retry_exc:
+                    if retry_exc.status_code == 403:
+                        if "premium" in str(retry_exc).lower():
+                            raise SpotifyAPIError(
+                                "Spotify Premium is required to start remote playback.",
+                                status_code=403,
+                            ) from retry_exc
+                        raise SpotifyAPIError(
+                            "Missing 'user-modify-playback-state' scope. Reconnect Spotify or mint a token with playback control.",
+                            status_code=403,
+                        ) from retry_exc
+                    raise
+                return device_name
+
+        if self._external_client is not None:
+            return await _play(self._external_client)
+
+        async with httpx.AsyncClient(base_url=SPOTIFY_API_BASE_URL, timeout=20.0) as client:
+            return await _play(client)
 
     async def fetch_saved_episodes(self) -> list[Episode]:
         """Paginate GET /v1/me/episodes to fetch the user's 'Your Episodes' playlist."""

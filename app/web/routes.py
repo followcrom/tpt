@@ -8,15 +8,18 @@ from urllib.parse import quote
 
 from starlette.requests import Request
 from starlette.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
-from starlette.routing import Route
+from starlette.routing import BaseRoute, Mount, Route
+from starlette.staticfiles import StaticFiles
 from starlette.templating import Jinja2Templates
 
 from app.auth.base import AuthConfigurationError, AuthError, TokenExpiredError
 from app.auth.manual import ManualAuthProvider
 from app.auth.oauth import OAuthAuthProvider
+from app.charts import CHART_SOURCES, CHART_SOURCES_BY_ID
 from app.spotify.client import SpotifyAPIError
 from app.web.filters import (
     artwork_gradient,
+    first_line,
     format_duration,
     format_release_date,
     format_timestamp,
@@ -25,6 +28,29 @@ from app.web.filters import (
 )
 
 TEMPLATES_DIR = Path(__file__).resolve().parent.parent.parent / "templates"
+STATIC_DIR = Path(__file__).resolve().parent.parent.parent / "static"
+VALID_FEED_SORTS = ("release_date", "added", "podcast")
+
+
+def _normalize_sort(raw: str | None, *, default: str = "release_date") -> str:
+    value = (raw or default).strip().lower()
+    return value if value in VALID_FEED_SORTS else default
+
+
+def _normalize_chart_source(raw: str | None) -> str:
+    value = (raw or "spotify_top").strip().lower()
+    return value if value in CHART_SOURCES_BY_ID else "spotify_top"
+
+
+def _charts_context(store: Any, source_id: str) -> dict[str, Any]:
+    spec = CHART_SOURCES_BY_ID[source_id]
+    return {
+        "chart_sources": CHART_SOURCES,
+        "active_chart_source": source_id,
+        "chart_spec": spec,
+        "left_charts": store.get_charts(spec["left_key"]),
+        "right_charts": store.get_charts(spec["right_key"]),
+    }
 
 
 def create_templates() -> Jinja2Templates:
@@ -33,6 +59,7 @@ def create_templates() -> Jinja2Templates:
     templates.env.filters["release_date"] = format_release_date
     templates.env.filters["timestamp"] = format_timestamp
     templates.env.filters["snippet"] = truncate_snippet
+    templates.env.filters["first_line"] = first_line
     templates.env.filters["artwork_gradient"] = artwork_gradient
     templates.env.filters["initials"] = show_initials
     return templates
@@ -77,29 +104,35 @@ async def index(request: Request) -> Response:
     active_tab = request.query_params.get("tab", "feed").strip().lower()
     if active_tab not in ("feed", "your-episodes", "charts"):
         active_tab = "feed"
+    current_sort = _normalize_sort(request.query_params.get("sort"), default="release_date")
+    your_sort = _normalize_sort(request.query_params.get("your_sort"), default="added")
+    chart_source = _normalize_chart_source(request.query_params.get("chart_source"))
 
     ctx = _base_context(request)
     ctx.update(
         {
             "active_tab": active_tab,
+            "current_sort": current_sort,
+            "your_sort": your_sort,
             "shows": store.list_shows(),
-            "episodes": store.query_episodes(),
-            "saved_episodes": store.list_saved_episodes(),
-            "uk_charts": store.get_charts("gb"),
-            "us_charts": store.get_charts("us"),
+            "episodes": store.query_episodes(sort_by=current_sort),
+            "saved_episodes": store.list_saved_episodes(sort_by=your_sort),
         }
     )
+    ctx.update(_charts_context(store, chart_source))
     return templates.TemplateResponse(request, "index.html", context=ctx)
 
 
 async def partial_feed(request: Request) -> Response:
     templates: Jinja2Templates = request.app.state.templates
     store = request.app.state.store
+    current_sort = _normalize_sort(request.query_params.get("sort"), default="release_date")
 
     ctx = _base_context(request)
     ctx.update(
         {
-            "episodes": store.query_episodes(),
+            "current_sort": current_sort,
+            "episodes": store.query_episodes(sort_by=current_sort),
         }
     )
     return templates.TemplateResponse(request, "partials/feed.html", context=ctx)
@@ -108,11 +141,16 @@ async def partial_feed(request: Request) -> Response:
 async def partial_your_episodes(request: Request) -> Response:
     templates: Jinja2Templates = request.app.state.templates
     store = request.app.state.store
+    your_sort = _normalize_sort(
+        request.query_params.get("sort") or request.query_params.get("your_sort"),
+        default="added",
+    )
 
     ctx = _base_context(request)
     ctx.update(
         {
-            "saved_episodes": store.list_saved_episodes(),
+            "your_sort": your_sort,
+            "saved_episodes": store.list_saved_episodes(sort_by=your_sort),
         }
     )
     return templates.TemplateResponse(request, "partials/your_episodes.html", context=ctx)
@@ -121,14 +159,12 @@ async def partial_your_episodes(request: Request) -> Response:
 async def partial_charts(request: Request) -> Response:
     templates: Jinja2Templates = request.app.state.templates
     store = request.app.state.store
+    chart_source = _normalize_chart_source(
+        request.query_params.get("source") or request.query_params.get("chart_source")
+    )
 
     ctx = _base_context(request)
-    ctx.update(
-        {
-            "uk_charts": store.get_charts("gb"),
-            "us_charts": store.get_charts("us"),
-        }
-    )
+    ctx.update(_charts_context(store, chart_source))
     return templates.TemplateResponse(request, "partials/charts.html", context=ctx)
 
 
@@ -137,19 +173,33 @@ async def trigger_sync(request: Request) -> Response:
     store = request.app.state.store
     sync_service = request.app.state.sync_service
 
+    form = await request.form()
+    current_sort = _normalize_sort(
+        str(form.get("sort") or request.query_params.get("sort") or ""),
+        default="release_date",
+    )
+    your_sort = _normalize_sort(
+        str(form.get("your_sort") or request.query_params.get("your_sort") or ""),
+        default="added",
+    )
+    chart_source = _normalize_chart_source(
+        str(form.get("chart_source") or request.query_params.get("chart_source") or "")
+    )
+
     result = await sync_service.sync_all(include_charts=True)
 
     ctx = _base_context(request)
     ctx.update(
         {
+            "current_sort": current_sort,
+            "your_sort": your_sort,
             "sync_result": result,
             "shows": store.list_shows(),
-            "episodes": store.query_episodes(),
-            "saved_episodes": store.list_saved_episodes(),
-            "uk_charts": store.get_charts("gb"),
-            "us_charts": store.get_charts("us"),
+            "episodes": store.query_episodes(sort_by=current_sort),
+            "saved_episodes": store.list_saved_episodes(sort_by=your_sort),
         }
     )
+    ctx.update(_charts_context(store, chart_source))
     return templates.TemplateResponse(request, "partials/sync_response.html", context=ctx)
 
 
@@ -158,6 +208,12 @@ async def save_episode(request: Request) -> Response:
     store = request.app.state.store
     spotify_client = request.app.state.spotify_client
     episode_id = request.path_params["episode_id"]
+
+    form = await request.form()
+    your_sort = _normalize_sort(
+        str(form.get("your_sort") or request.query_params.get("your_sort") or ""),
+        default="added",
+    )
 
     ctx = _base_context(request)
     ctx["episode_id"] = episode_id
@@ -193,7 +249,8 @@ async def save_episode(request: Request) -> Response:
     ctx["save_error"] = ""
     ctx["show_token_prompt_oob"] = False
     ctx["refresh_your_episodes_oob"] = True
-    ctx["saved_episodes"] = store.list_saved_episodes()
+    ctx["your_sort"] = your_sort
+    ctx["saved_episodes"] = store.list_saved_episodes(sort_by=your_sort)
     return templates.TemplateResponse(request, "partials/save_episode_button.html", context=ctx)
 
 
@@ -202,6 +259,17 @@ async def remove_episode(request: Request) -> Response:
     store = request.app.state.store
     spotify_client = request.app.state.spotify_client
     episode_id = request.path_params["episode_id"]
+    source = request.query_params.get("source", "").strip().lower()
+
+    form = await request.form()
+    current_sort = _normalize_sort(
+        str(form.get("sort") or request.query_params.get("sort") or ""),
+        default="release_date",
+    )
+    your_sort = _normalize_sort(
+        str(form.get("your_sort") or request.query_params.get("your_sort") or ""),
+        default="added",
+    )
 
     remove_error = ""
     show_token_prompt_oob = False
@@ -223,10 +291,26 @@ async def remove_episode(request: Request) -> Response:
         store.remove_saved_episode(episode_id)
 
     ctx = _base_context(request)
+    if source == "feed":
+        ctx.update(
+            {
+                "episode_id": episode_id,
+                "saved": bool(remove_error),
+                "save_error": remove_error,
+                "show_token_prompt_oob": show_token_prompt_oob,
+                "refresh_your_episodes_oob": not remove_error,
+                "your_sort": your_sort,
+                "saved_episodes": store.list_saved_episodes(sort_by=your_sort),
+            }
+        )
+        return templates.TemplateResponse(request, "partials/save_episode_button.html", context=ctx)
+
     ctx.update(
         {
-            "saved_episodes": store.list_saved_episodes(),
-            "episodes": store.query_episodes(),
+            "current_sort": current_sort,
+            "your_sort": your_sort,
+            "saved_episodes": store.list_saved_episodes(sort_by=your_sort),
+            "episodes": store.query_episodes(sort_by=current_sort),
             "remove_error": remove_error,
             "show_token_prompt_oob": show_token_prompt_oob,
             "sync_feed_oob": not remove_error,
@@ -235,19 +319,135 @@ async def remove_episode(request: Request) -> Response:
     return templates.TemplateResponse(request, "partials/your_episodes.html", context=ctx)
 
 
+async def toggle_episode_played(request: Request) -> Response:
+    templates: Jinja2Templates = request.app.state.templates
+    store = request.app.state.store
+    episode_id = request.path_params["episode_id"]
+
+    form = await request.form()
+    status = str(form.get("status") or request.query_params.get("status") or "played").strip().lower()
+    if status not in ("played", "unplayed"):
+        return HTMLResponse("Status must be 'played' or 'unplayed'.", status_code=400)
+
+    source = str(form.get("source") or request.query_params.get("source") or "feed").strip().lower()
+    current_sort = _normalize_sort(
+        str(form.get("sort") or request.query_params.get("sort") or ""),
+        default="release_date",
+    )
+    your_sort = _normalize_sort(
+        str(form.get("your_sort") or request.query_params.get("your_sort") or ""),
+        default="added",
+    )
+
+    store.set_episode_playback_override(episode_id, status)
+
+    ctx = _base_context(request)
+    ctx.update(
+        {
+            "current_sort": current_sort,
+            "your_sort": your_sort,
+            "episodes": store.query_episodes(sort_by=current_sort),
+            "saved_episodes": store.list_saved_episodes(sort_by=your_sort),
+        }
+    )
+
+    if source == "your_episodes":
+        ctx["sync_feed_oob"] = True
+        return templates.TemplateResponse(request, "partials/your_episodes.html", context=ctx)
+
+    ctx["sync_your_episodes_oob"] = True
+    return templates.TemplateResponse(request, "partials/feed.html", context=ctx)
+
+
+async def play_episode(request: Request) -> Response:
+    templates: Jinja2Templates = request.app.state.templates
+    store = request.app.state.store
+    spotify_client = request.app.state.spotify_client
+    episode_id = request.path_params["episode_id"]
+
+    context_prefix = request.query_params.get("context", "feed").strip().lower()
+    if context_prefix not in ("feed", "your"):
+        context_prefix = "feed"
+
+    episode = store.get_episode(episode_id)
+    resume_ms = (
+        episode.resume_position_ms
+        if episode is not None
+        and episode.playback_status == "in_progress"
+        and episode.resume_position_ms > 0
+        else None
+    )
+    external_url = episode.external_url if episode is not None else ""
+    ep_label = f'"{episode.name}"' if episode is not None else "episode"
+
+    ctx = _base_context(request)
+    ctx.update(
+        {
+            "episode_id": episode_id,
+            "context_prefix": context_prefix,
+            "playing": False,
+            "play_title": "",
+            "play_toast": "",
+            "play_error": "",
+            "external_url": external_url,
+            "show_token_prompt_oob": False,
+        }
+    )
+
+    try:
+        device_name = await spotify_client.play_episode(episode_id, position_ms=resume_ms)
+    except TokenExpiredError as exc:
+        store.set_sync_meta(
+            {
+                "last_sync_status": "token_expired",
+                "last_sync_error": str(exc),
+            }
+        )
+        ctx = _base_context(request)
+        ctx.update(
+            {
+                "episode_id": episode_id,
+                "context_prefix": context_prefix,
+                "playing": False,
+                "play_title": "",
+                "play_toast": "",
+                "play_error": "Token expired — paste a fresh token above.",
+                "external_url": external_url,
+                "show_token_prompt_oob": True,
+            }
+        )
+        return templates.TemplateResponse(
+            request, "partials/play_episode_button.html", context=ctx
+        )
+    except (SpotifyAPIError, AuthError) as exc:
+        ctx["play_error"] = str(exc)
+        return templates.TemplateResponse(
+            request, "partials/play_episode_button.html", context=ctx
+        )
+
+    target_label = f" on {device_name}" if device_name else " on Spotify"
+    resumed_suffix = " (resumed)" if resume_ms else ""
+    ctx["playing"] = True
+    ctx["play_title"] = f"Playing{target_label}"
+    ctx["play_toast"] = f"Playing {ep_label}{target_label}{resumed_suffix}."
+    return templates.TemplateResponse(
+        request, "partials/play_episode_button.html", context=ctx
+    )
+
+
 async def trigger_charts_sync(request: Request) -> Response:
     templates: Jinja2Templates = request.app.state.templates
     store = request.app.state.store
     sync_service = request.app.state.sync_service
 
+    form = await request.form()
+    chart_source = _normalize_chart_source(
+        str(form.get("chart_source") or request.query_params.get("source") or "")
+    )
+
     await sync_service.sync_charts_only()
     ctx = _base_context(request)
-    ctx.update(
-        {
-            "uk_charts": store.get_charts("gb"),
-            "us_charts": store.get_charts("us"),
-        }
-    )
+    ctx.update(_charts_context(store, chart_source))
     return templates.TemplateResponse(request, "partials/charts.html", context=ctx)
 
 
@@ -278,6 +478,9 @@ async def submit_manual_token(request: Request) -> Response:
 
     form = await request.form()
     raw_token = str(form.get("access_token") or "")
+    current_sort = _normalize_sort(str(form.get("sort") or ""), default="release_date")
+    your_sort = _normalize_sort(str(form.get("your_sort") or ""), default="added")
+    chart_source = _normalize_chart_source(str(form.get("chart_source") or ""))
 
     try:
         auth_provider.update_access_token(raw_token)
@@ -293,15 +496,16 @@ async def submit_manual_token(request: Request) -> Response:
     ctx = _base_context(request)
     ctx.update(
         {
+            "current_sort": current_sort,
+            "your_sort": your_sort,
             "sync_result": result,
             "token_saved": True,
             "shows": store.list_shows(),
-            "episodes": store.query_episodes(),
-            "saved_episodes": store.list_saved_episodes(),
-            "uk_charts": store.get_charts("gb"),
-            "us_charts": store.get_charts("us"),
+            "episodes": store.query_episodes(sort_by=current_sort),
+            "saved_episodes": store.list_saved_episodes(sort_by=your_sort),
         }
     )
+    ctx.update(_charts_context(store, chart_source))
     return templates.TemplateResponse(request, "partials/sync_response.html", context=ctx)
 
 
@@ -378,8 +582,9 @@ async def health(request: Request) -> JSONResponse:
     )
 
 
-def build_routes() -> list[Route]:
+def build_routes() -> list[BaseRoute]:
     return [
+        Mount("/static", app=StaticFiles(directory=str(STATIC_DIR)), name="static"),
         Route("/", index, methods=["GET"]),
         Route("/partials/feed", partial_feed, methods=["GET"]),
         Route("/partials/your-episodes", partial_your_episodes, methods=["GET"]),
@@ -388,6 +593,8 @@ def build_routes() -> list[Route]:
         Route("/sync/charts", trigger_charts_sync, methods=["POST"]),
         Route("/episodes/{episode_id}/save", save_episode, methods=["POST"]),
         Route("/episodes/{episode_id}/remove", remove_episode, methods=["POST"]),
+        Route("/episodes/{episode_id}/played", toggle_episode_played, methods=["POST"]),
+        Route("/episodes/{episode_id}/play", play_episode, methods=["POST"]),
         Route("/auth/manual-token/form", manual_token_form, methods=["GET"]),
         Route("/auth/manual-token/dismiss", dismiss_token_form, methods=["GET"]),
         Route("/auth/manual-token", submit_manual_token, methods=["POST"]),

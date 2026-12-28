@@ -36,6 +36,7 @@ class Episode:
     fully_played: bool = False
     resume_position_ms: int = 0
     has_resume_point: bool = True
+    playback_override: str = ""  # "", "played", or "unplayed" (local override)
     saved_to_episodes: bool = False
     added_at: str = ""
     # Joined fields for display
@@ -45,6 +46,10 @@ class Episode:
 
     @property
     def playback_status(self) -> PlaybackStatus:
+        if self.playback_override == "played":
+            return "played"
+        if self.playback_override == "unplayed":
+            return "unplayed"
         if not self.has_resume_point:
             return "unknown"
         if self.fully_played:
@@ -55,6 +60,10 @@ class Episode:
 
     @property
     def progress_percent(self) -> int:
+        if self.playback_override == "played":
+            return 100
+        if self.playback_override == "unplayed":
+            return 0
         if self.fully_played:
             return 100
         if self.duration_ms <= 0 or self.resume_position_ms <= 0:
@@ -64,6 +73,10 @@ class Episode:
 
     @property
     def remaining_ms(self) -> int:
+        if self.playback_override == "played":
+            return 0
+        if self.playback_override == "unplayed":
+            return max(0, self.duration_ms)
         if self.fully_played:
             return 0
         return max(0, self.duration_ms - self.resume_position_ms)
@@ -96,6 +109,7 @@ class SyncState:
     show_count: int = 0
     episode_count: int = 0
     saved_episode_count: int = 0
+    unplayed_count: int = 0
 
 
 @dataclass(slots=True)

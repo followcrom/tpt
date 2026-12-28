@@ -66,6 +66,17 @@ def format_timestamp(iso_str: str | None) -> str:
         return iso_str
 
 
+def first_line(text: str | None) -> str:
+    """Return just the first non-empty line of text with normalized spaces."""
+    if not text:
+        return ""
+    for line in text.splitlines():
+        cleaned = re.sub(r"\s+", " ", line).strip()
+        if cleaned:
+            return cleaned
+    return ""
+
+
 def truncate_snippet(text: str | None, max_chars: int = 190) -> str:
     """Collapse whitespace and truncate cleanly on a word boundary."""
     if not text:

@@ -18,7 +18,10 @@ from app.models import AuthStatus
 
 SPOTIFY_AUTHORIZE_URL = "https://accounts.spotify.com/authorize"
 SPOTIFY_TOKEN_URL = "https://accounts.spotify.com/api/token"
-SPOTIFY_SCOPES = "user-library-read user-library-modify user-read-playback-position"
+SPOTIFY_SCOPES = (
+    "user-library-read user-library-modify user-read-playback-position "
+    "user-modify-playback-state user-read-playback-state"
+)
 TOKEN_EXPIRY_BUFFER_SECONDS = 60
 
 

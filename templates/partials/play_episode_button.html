@@ -1,0 +1,64 @@
+<span id="play-ep-{{ context_prefix }}-{{ episode_id }}" class="inline-flex items-center">
+  <button
+    type="button"
+    hx-post="/episodes/{{ episode_id }}/play?context={{ context_prefix }}"
+    hx-target="#play-ep-{{ context_prefix }}-{{ episode_id }}"
+    hx-swap="outerHTML"
+    hx-disabled-elt="this"
+    title="{% if playing %}{{ play_title | default('Playing on Spotify') }}{% else %}Play on active Spotify device{% endif %}"
+    aria-label="Play on Spotify"
+    class="episode-icon-btn {% if playing %}episode-icon-btn--playing{% else %}episode-icon-btn--play{% endif %}"
+  >
+    <svg class="htmx-indicator h-4 w-4 animate-spin" viewBox="0 0 24 24" fill="none">
+      <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
+      <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v4a4 4 0 00-4 4H4z"></path>
+    </svg>
+    {% if playing %}
+      <svg class="hide-on-request h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.2">
+        <path stroke-linecap="round" d="M5 10v4M9 7v10M13 4v16M17 8v8M21 10v4" />
+      </svg>
+    {% else %}
+      <svg class="hide-on-request h-4 w-4" viewBox="0 0 24 24" fill="currentColor">
+        <path d="M8 5.14v14l11-7-11-7z" />
+      </svg>
+    {% endif %}
+  </button>
+</span>
+
+{% if play_toast %}
+  <div
+    id="sync-toast"
+    hx-swap-oob="true"
+    class="mb-4 flex items-center justify-between gap-3 rounded-lg border border-emerald-500/30 bg-emerald-950/40 px-4 py-2.5 text-xs text-emerald-200"
+  >
+    <span>{{ play_toast }}</span>
+    <button type="button" onclick="this.parentElement.innerHTML=''" class="text-emerald-300/70 hover:text-emerald-200" aria-label="Dismiss">✕</button>
+  </div>
+{% elif play_error %}
+  <div
+    id="sync-toast"
+    hx-swap-oob="true"
+    class="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-amber-500/35 bg-amber-950/40 px-4 py-2.5 text-xs text-amber-200"
+  >
+    <div class="flex flex-wrap items-center gap-2.5">
+      <span>{{ play_error }}</span>
+      {% if external_url %}
+        <a
+          href="{{ external_url }}"
+          target="_blank"
+          rel="noopener noreferrer"
+          class="inline-flex items-center gap-1 rounded-md border border-amber-400/40 bg-amber-500/15 px-2 py-0.5 font-medium text-amber-100 hover:bg-amber-500/25"
+        >
+          Open in Spotify ↗
+        </a>
+      {% endif %}
+    </div>
+    <button type="button" onclick="this.parentElement.innerHTML=''" class="text-amber-300/70 hover:text-amber-100" aria-label="Dismiss">✕</button>
+  </div>
+{% endif %}
+
+{% if show_token_prompt_oob %}
+  {% with oob=true %}
+    {% include "partials/token_prompt.html" %}
+  {% endwith %}
+{% endif %}

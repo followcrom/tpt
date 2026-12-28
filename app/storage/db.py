@@ -40,6 +40,7 @@ CREATE TABLE IF NOT EXISTS episodes (
     resume_position_ms INTEGER NOT NULL DEFAULT 0,
     has_resume_point INTEGER NOT NULL DEFAULT 1,
     saved_to_episodes INTEGER NOT NULL DEFAULT 0,
+    first_seen_at TEXT NOT NULL DEFAULT '',
     updated_at TEXT NOT NULL,
     FOREIGN KEY (show_id) REFERENCES shows(id) ON DELETE CASCADE
 );
@@ -95,6 +96,12 @@ CREATE TABLE IF NOT EXISTS sync_meta (
     key TEXT PRIMARY KEY,
     value TEXT
 );
+
+CREATE TABLE IF NOT EXISTS episode_playback_overrides (
+    episode_id TEXT PRIMARY KEY,
+    status TEXT NOT NULL CHECK (status IN ('played', 'unplayed')),
+    updated_at TEXT NOT NULL
+);
 """
 
 
@@ -127,6 +134,13 @@ class PodcastStore:
             if "has_resume_point" not in cols:
                 conn.execute(
                     "ALTER TABLE episodes ADD COLUMN has_resume_point INTEGER NOT NULL DEFAULT 1"
+                )
+            if "first_seen_at" not in cols:
+                conn.execute(
+                    "ALTER TABLE episodes ADD COLUMN first_seen_at TEXT NOT NULL DEFAULT ''"
+                )
+                conn.execute(
+                    "UPDATE episodes SET first_seen_at = updated_at WHERE first_seen_at = ''"
                 )
 
     @contextmanager
@@ -189,6 +203,13 @@ class PodcastStore:
                 ],
             )
 
+            # Preserve first_seen_at timestamps so we know when each episode was first synced
+            existing_seen = {
+                row["id"]: row["first_seen_at"]
+                for row in conn.execute("SELECT id, first_seen_at FROM episodes").fetchall()
+                if row["first_seen_at"]
+            }
+
             # Replace episodes for the synced shows with fresh Spotify state
             conn.execute("DELETE FROM episodes")
             conn.executemany(
@@ -196,9 +217,9 @@ class PodcastStore:
                 INSERT INTO episodes (
                     id, show_id, name, description, release_date, release_date_precision,
                     duration_ms, image_url, external_url, fully_played, resume_position_ms,
-                    has_resume_point, saved_to_episodes, updated_at
+                    has_resume_point, saved_to_episodes, first_seen_at, updated_at
                 )
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(id) DO UPDATE SET
                     show_id = excluded.show_id,
                     name = excluded.name,
@@ -229,6 +250,7 @@ class PodcastStore:
                         e.resume_position_ms,
                         1 if e.has_resume_point else 0,
                         1 if e.saved_to_episodes else 0,
+                        existing_seen.get(e.id, now),
                         now,
                     )
                     for e in episodes
@@ -314,6 +336,7 @@ class PodcastStore:
         show_id: str | None = None,
         unplayed_only: bool = False,
         search: str | None = None,
+        sort_by: str = "release_date",
         limit: int = 250,
     ) -> list[Episode]:
         clauses: list[str] = []
@@ -324,7 +347,9 @@ class PodcastStore:
             params.append(show_id)
 
         if unplayed_only:
-            clauses.append("e.fully_played = 0")
+            clauses.append(
+                "COALESCE(epo.status, CASE WHEN e.fully_played = 1 THEN 'played' ELSE 'unplayed' END) != 'played'"
+            )
 
         if search and search.strip():
             escaped = f"%{_escape_like(search.strip().lower())}%"
@@ -336,6 +361,16 @@ class PodcastStore:
             params.extend([escaped, escaped, escaped])
 
         where_sql = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+        if sort_by == "podcast":
+            order_sql = "ORDER BY LOWER(s.name) ASC, e.release_date DESC, e.id DESC"
+        elif sort_by == "added":
+            order_sql = (
+                "ORDER BY CASE WHEN se.added_at IS NOT NULL AND se.added_at != '' THEN 0 ELSE 1 END ASC, "
+                "se.added_at DESC, e.first_seen_at DESC, e.release_date DESC, e.id DESC"
+            )
+        else:
+            order_sql = "ORDER BY e.release_date DESC, e.id DESC"
+
         params.append(limit)
 
         with self._connect() as conn:
@@ -354,14 +389,18 @@ class PodcastStore:
                     e.fully_played,
                     e.resume_position_ms,
                     e.has_resume_point,
+                    COALESCE(epo.status, '') AS playback_override,
                     e.saved_to_episodes,
+                    COALESCE(se.added_at, '') AS added_at,
                     s.name AS show_name,
                     s.publisher AS show_publisher,
                     s.image_url AS show_image_url
                 FROM episodes e
                 INNER JOIN shows s ON s.id = e.show_id
+                LEFT JOIN saved_episodes se ON se.id = e.id
+                LEFT JOIN episode_playback_overrides epo ON epo.episode_id = e.id
                 {where_sql}
-                ORDER BY e.release_date DESC, e.id DESC
+                {order_sql}
                 LIMIT ?
                 """,
                 params,
@@ -381,7 +420,9 @@ class PodcastStore:
                 fully_played=bool(row["fully_played"]),
                 resume_position_ms=row["resume_position_ms"],
                 has_resume_point=bool(row["has_resume_point"]),
+                playback_override=row["playback_override"],
                 saved_to_episodes=bool(row["saved_to_episodes"]),
+                added_at=row["added_at"],
                 show_name=row["show_name"],
                 show_publisher=row["show_publisher"],
                 show_image_url=row["show_image_url"],
@@ -456,17 +497,27 @@ class PodcastStore:
                 )
             self._set_meta_in_tx(conn, "saved_episode_count", str(len(episodes)))
 
-    def list_saved_episodes(self, limit: int = 500) -> list[Episode]:
+    def list_saved_episodes(self, *, sort_by: str = "added", limit: int = 500) -> list[Episode]:
+        if sort_by == "release_date":
+            order_sql = "ORDER BY se.release_date DESC, se.added_at DESC, se.id DESC"
+        elif sort_by == "podcast":
+            order_sql = "ORDER BY LOWER(se.show_name) ASC, se.release_date DESC, se.id DESC"
+        else:
+            order_sql = "ORDER BY se.added_at DESC, se.release_date DESC, se.id DESC"
+
         with self._connect() as conn:
             rows = conn.execute(
-                """
+                f"""
                 SELECT
-                    id, show_id, show_name, show_publisher, show_image_url,
-                    name, description, release_date, release_date_precision,
-                    duration_ms, image_url, external_url, fully_played,
-                    resume_position_ms, has_resume_point, added_at
-                FROM saved_episodes
-                ORDER BY added_at DESC, release_date DESC, id DESC
+                    se.id, se.show_id, se.show_name, se.show_publisher, se.show_image_url,
+                    se.name, se.description, se.release_date, se.release_date_precision,
+                    se.duration_ms, se.image_url, se.external_url, se.fully_played,
+                    se.resume_position_ms, se.has_resume_point,
+                    COALESCE(epo.status, '') AS playback_override,
+                    se.added_at
+                FROM saved_episodes se
+                LEFT JOIN episode_playback_overrides epo ON epo.episode_id = se.id
+                {order_sql}
                 LIMIT ?
                 """,
                 (limit,),
@@ -486,6 +537,7 @@ class PodcastStore:
                 fully_played=bool(row["fully_played"]),
                 resume_position_ms=row["resume_position_ms"],
                 has_resume_point=bool(row["has_resume_point"]),
+                playback_override=row["playback_override"],
                 saved_to_episodes=True,
                 added_at=row["added_at"],
                 show_name=row["show_name"],
@@ -494,6 +546,134 @@ class PodcastStore:
             )
             for row in rows
         ]
+
+    def get_episode(self, episode_id: str) -> Episode | None:
+        """Look up an episode by ID across the latest feed or saved episodes."""
+        with self._connect() as conn:
+            row = conn.execute(
+                """
+                SELECT
+                    e.id, e.show_id, s.name AS show_name, s.publisher AS show_publisher,
+                    s.image_url AS show_image_url, e.name, e.description,
+                    e.release_date, e.release_date_precision, e.duration_ms,
+                    e.image_url, e.external_url, e.fully_played,
+                    e.resume_position_ms, e.has_resume_point,
+                    COALESCE(epo.status, '') AS playback_override,
+                    e.saved_to_episodes
+                FROM episodes e
+                INNER JOIN shows s ON s.id = e.show_id
+                LEFT JOIN episode_playback_overrides epo ON epo.episode_id = e.id
+                WHERE e.id = ?
+                """,
+                (episode_id,),
+            ).fetchone()
+            if row is not None:
+                return Episode(
+                    id=row["id"],
+                    show_id=row["show_id"],
+                    name=row["name"],
+                    description=row["description"],
+                    release_date=row["release_date"],
+                    release_date_precision=row["release_date_precision"],
+                    duration_ms=row["duration_ms"],
+                    image_url=row["image_url"] or row["show_image_url"],
+                    external_url=row["external_url"],
+                    fully_played=bool(row["fully_played"]),
+                    resume_position_ms=row["resume_position_ms"],
+                    has_resume_point=bool(row["has_resume_point"]),
+                    playback_override=row["playback_override"],
+                    saved_to_episodes=bool(row["saved_to_episodes"]),
+                    show_name=row["show_name"],
+                    show_publisher=row["show_publisher"],
+                    show_image_url=row["show_image_url"],
+                )
+
+            saved_row = conn.execute(
+                """
+                SELECT
+                    se.id, se.show_id, se.show_name, se.show_publisher, se.show_image_url,
+                    se.name, se.description, se.release_date, se.release_date_precision,
+                    se.duration_ms, se.image_url, se.external_url, se.fully_played,
+                    se.resume_position_ms, se.has_resume_point,
+                    COALESCE(epo.status, '') AS playback_override,
+                    se.added_at
+                FROM saved_episodes se
+                LEFT JOIN episode_playback_overrides epo ON epo.episode_id = se.id
+                WHERE se.id = ?
+                """,
+                (episode_id,),
+            ).fetchone()
+            if saved_row is not None:
+                return Episode(
+                    id=saved_row["id"],
+                    show_id=saved_row["show_id"],
+                    name=saved_row["name"],
+                    description=saved_row["description"],
+                    release_date=saved_row["release_date"],
+                    release_date_precision=saved_row["release_date_precision"],
+                    duration_ms=saved_row["duration_ms"],
+                    image_url=saved_row["image_url"] or saved_row["show_image_url"],
+                    external_url=saved_row["external_url"],
+                    fully_played=bool(saved_row["fully_played"]),
+                    resume_position_ms=saved_row["resume_position_ms"],
+                    has_resume_point=bool(saved_row["has_resume_point"]),
+                    playback_override=saved_row["playback_override"],
+                    saved_to_episodes=True,
+                    added_at=saved_row["added_at"],
+                    show_name=saved_row["show_name"],
+                    show_publisher=saved_row["show_publisher"],
+                    show_image_url=saved_row["show_image_url"],
+                )
+        return None
+
+    def set_episode_playback_override(self, episode_id: str, status: str) -> None:
+        """Persist a local played/unplayed override that survives Spotify syncs."""
+        normalized = status.strip().lower()
+        if normalized not in ("played", "unplayed"):
+            raise ValueError(f"Invalid playback status: {status!r}")
+
+        now = _utc_now_iso()
+        with self._connect() as conn:
+            row = conn.execute(
+                """
+                SELECT fully_played, resume_position_ms, has_resume_point
+                FROM episodes WHERE id = ?
+                UNION ALL
+                SELECT fully_played, resume_position_ms, has_resume_point
+                FROM saved_episodes WHERE id = ?
+                LIMIT 1
+                """,
+                (episode_id, episode_id),
+            ).fetchone()
+
+            # If the desired state already matches Spotify's synced state, clear any override.
+            matches_spotify = False
+            if row is not None and bool(row["has_resume_point"]):
+                if normalized == "played" and bool(row["fully_played"]):
+                    matches_spotify = True
+                elif (
+                    normalized == "unplayed"
+                    and not bool(row["fully_played"])
+                    and int(row["resume_position_ms"] or 0) == 0
+                ):
+                    matches_spotify = True
+
+            if matches_spotify:
+                conn.execute(
+                    "DELETE FROM episode_playback_overrides WHERE episode_id = ?",
+                    (episode_id,),
+                )
+            else:
+                conn.execute(
+                    """
+                    INSERT INTO episode_playback_overrides (episode_id, status, updated_at)
+                    VALUES (?, ?, ?)
+                    ON CONFLICT(episode_id) DO UPDATE SET
+                        status = excluded.status,
+                        updated_at = excluded.updated_at
+                    """,
+                    (episode_id, normalized, now),
+                )
 
     def mark_episode_saved(self, episode_id: str) -> None:
         now = _utc_now_iso()
@@ -631,7 +811,21 @@ class PodcastStore:
                 SELECT
                     (SELECT COUNT(*) FROM shows) AS shows_n,
                     (SELECT COUNT(*) FROM episodes) AS episodes_n,
-                    (SELECT COUNT(*) FROM saved_episodes) AS saved_n
+                    (SELECT COUNT(*) FROM saved_episodes) AS saved_n,
+                    (
+                        SELECT COUNT(*)
+                        FROM episodes e
+                        LEFT JOIN episode_playback_overrides epo ON epo.episode_id = e.id
+                        WHERE COALESCE(
+                            epo.status,
+                            CASE
+                                WHEN e.has_resume_point = 0 THEN 'unknown'
+                                WHEN e.fully_played = 1 THEN 'played'
+                                WHEN e.resume_position_ms > 0 THEN 'in_progress'
+                                ELSE 'unplayed'
+                            END
+                        ) = 'unplayed'
+                    ) AS unplayed_n
                 """
             ).fetchone()
 
@@ -646,4 +840,5 @@ class PodcastStore:
             show_count=counts["shows_n"] if counts else 0,
             episode_count=counts["episodes_n"] if counts else 0,
             saved_episode_count=counts["saved_n"] if counts else 0,
+            unplayed_count=counts["unplayed_n"] if counts else 0,
         )

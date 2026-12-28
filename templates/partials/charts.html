@@ -1,14 +1,14 @@
-{% macro chart_column(title, flag, entries) %}
+{% macro chart_column(title, subtitle, flag, entries, is_spotify_source) %}
   <section class="rounded-xl border border-slate-800/90 bg-slate-900/60 p-4 sm:p-5">
     <div class="mb-4 flex items-center justify-between border-b border-slate-800 pb-3">
       <div class="flex items-center gap-2.5">
         <span class="text-lg" aria-hidden="true">{{ flag }}</span>
         <div>
           <h2 class="text-sm font-semibold text-white">{{ title }}</h2>
-          <p class="text-[11px] text-slate-400">Spotify Top 20 Podcasts</p>
+          <p class="text-[11px] text-slate-400">{{ subtitle }}</p>
         </div>
       </div>
-      <span class="rounded-full bg-slate-800 px-2.5 py-0.5 text-[11px] font-medium text-slate-300">
+      <span class="rounded-full bg-slate-800 px-2.5 py-0.5 text-[11px] font-medium tabular-nums text-slate-300">
         {{ entries | length }} shows
       </span>
     </div>
@@ -19,21 +19,23 @@
           <li class="flex items-start gap-3 rounded-lg border border-slate-800/70 bg-slate-950/60 p-3 transition hover:border-slate-700 hover:bg-slate-950">
             {# Rank & movement #}
             <div class="flex w-9 shrink-0 flex-col items-center pt-0.5 text-center">
-              <span class="text-sm font-bold {% if item.rank <= 3 %}text-spotify-400{% else %}text-slate-200{% endif %}">
+              <span class="text-sm font-bold tabular-nums {% if item.rank <= 3 %}text-spotify-400{% else %}text-slate-200{% endif %}">
                 #{{ item.rank }}
               </span>
-              {% if item.rank_move == 'UP' %}
-                <span class="mt-0.5 text-[10px] font-semibold text-emerald-400" title="Moved up">▲</span>
-              {% elif item.rank_move == 'DOWN' %}
-                <span class="mt-0.5 text-[10px] font-semibold text-rose-400" title="Moved down">▼</span>
-              {% elif item.rank_move == 'NEW' %}
-                <span class="mt-0.5 rounded bg-sky-500/20 px-1 text-[9px] font-bold text-sky-300">NEW</span>
-              {% else %}
-                <span class="mt-0.5 text-[10px] text-slate-600">—</span>
+              {% if is_spotify_source %}
+                {% if item.rank_move == 'UP' %}
+                  <span class="mt-0.5 text-[10px] font-semibold text-emerald-400" title="Moved up">▲</span>
+                {% elif item.rank_move == 'DOWN' %}
+                  <span class="mt-0.5 text-[10px] font-semibold text-rose-400" title="Moved down">▼</span>
+                {% elif item.rank_move == 'NEW' %}
+                  <span class="mt-0.5 rounded bg-sky-500/20 px-1 text-[9px] font-bold text-sky-300">NEW</span>
+                {% else %}
+                  <span class="mt-0.5 text-[10px] text-slate-600">—</span>
+                {% endif %}
               {% endif %}
             </div>
 
-            {# Artwork with automatic fallback if i.scdn.co is blocked #}
+            {# Artwork with automatic fallback if CDN is blocked #}
             <div class="relative flex h-12 w-12 shrink-0 items-center justify-center overflow-hidden rounded-md border border-slate-800 bg-gradient-to-br {{ item.show_name | artwork_gradient }} text-xs font-bold tracking-tight text-white/90">
               <span aria-hidden="true">{{ item.show_name | initials }}</span>
               {% if item.image_url %}
@@ -68,20 +70,52 @@
               {% endif %}
             </div>
 
-            {# Link #}
-            {% if item.external_url %}
-              <a
-                href="{{ item.external_url }}"
-                target="_blank"
-                rel="noopener noreferrer"
-                title="Open in Spotify"
-                class="shrink-0 self-center rounded-lg border border-slate-800 bg-slate-900 p-2 text-slate-400 transition hover:border-spotify-500/50 hover:text-spotify-400"
-              >
-                <svg class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
-                  <path stroke-linecap="round" stroke-linejoin="round" d="M10 6H6a2 2 0 00-2 2v10a2 2 0 002 2h10a2 2 0 002-2v-4M14 4h6m0 0v6m0-6L10 14" />
-                </svg>
-              </a>
-            {% endif %}
+            {# Links: Spotify direct/search + source link #}
+            <div class="flex shrink-0 items-center gap-1 self-center">
+              {% if is_spotify_source %}
+                {% if item.external_url %}
+                  <a
+                    href="{{ item.external_url }}"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    title="Open in Spotify"
+                    aria-label="Open in Spotify"
+                    class="episode-icon-btn episode-icon-btn--spotify"
+                  >
+                    <svg class="h-4 w-4" viewBox="0 0 24 24" fill="currentColor">
+                      <path d="M12 0C5.373 0 0 5.373 0 12s5.373 12 12 12 12-5.373 12-12S18.627 0 12 0zm5.502 17.31a.747.747 0 01-1.028.248c-2.815-1.72-6.36-2.109-10.533-1.155a.748.748 0 11-.333-1.458c4.568-1.044 8.487-.595 11.646 1.337a.748.748 0 01.248 1.028zm1.468-3.266a.935.935 0 01-1.287.308c-3.223-1.981-8.136-2.555-11.948-1.398a.936.936 0 11-.543-1.791c4.355-1.321 9.77-.681 13.47 1.594a.936.936 0 01.308 1.287zm.126-3.401c-3.864-2.295-10.239-2.506-13.928-1.386a1.123 1.123 0 11-.651-2.15c4.234-1.285 11.275-1.037 15.724 1.605a1.123 1.123 0 11-1.145 1.931z"/>
+                    </svg>
+                  </a>
+                {% endif %}
+              {% else %}
+                <a
+                  href="https://open.spotify.com/search/{{ item.show_name | urlencode }}/shows"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  title="Find on Spotify"
+                  aria-label="Find {{ item.show_name }} on Spotify"
+                  class="episode-icon-btn episode-icon-btn--spotify"
+                >
+                  <svg class="h-4 w-4" viewBox="0 0 24 24" fill="currentColor">
+                    <path d="M12 0C5.373 0 0 5.373 0 12s5.373 12 12 12 12-5.373 12-12S18.627 0 12 0zm5.502 17.31a.747.747 0 01-1.028.248c-2.815-1.72-6.36-2.109-10.533-1.155a.748.748 0 11-.333-1.458c4.568-1.044 8.487-.595 11.646 1.337a.748.748 0 01.248 1.028zm1.468-3.266a.935.935 0 01-1.287.308c-3.223-1.981-8.136-2.555-11.948-1.398a.936.936 0 11-.543-1.791c4.355-1.321 9.77-.681 13.47 1.594a.936.936 0 01.308 1.287zm.126-3.401c-3.864-2.295-10.239-2.506-13.928-1.386a1.123 1.123 0 11-.651-2.15c4.234-1.285 11.275-1.037 15.724 1.605a1.123 1.123 0 11-1.145 1.931z"/>
+                  </svg>
+                </a>
+                {% if item.external_url %}
+                  <a
+                    href="{{ item.external_url }}"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    title="Open on {{ subtitle }}"
+                    aria-label="Open show link"
+                    class="episode-icon-btn"
+                  >
+                    <svg class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                      <path stroke-linecap="round" stroke-linejoin="round" d="M10 6H6a2 2 0 00-2 2v10a2 2 0 002 2h10a2 2 0 002-2v-4M14 4h6m0 0v6m0-6L10 14" />
+                    </svg>
+                  </a>
+                {% endif %}
+              {% endif %}
+            </div>
           </li>
         {% endfor %}
       </ol>
@@ -93,40 +127,66 @@
   </section>
 {% endmacro %}
 
+{% set current_source = active_chart_source | default('spotify_top') %}
+{% set is_spotify = current_source in ('spotify_top', 'spotify_trending') %}
 <div id="charts-container" {% if oob %}hx-swap-oob="true"{% endif %}>
+  <input
+    id="charts-source-input"
+    type="hidden"
+    name="chart_source"
+    value="{{ current_source }}"
+  />
+
   <div class="mb-4 flex flex-wrap items-center justify-between gap-3">
-    <div class="text-xs text-slate-400">
-      <span class="text-slate-500">Charts updated:</span>
-      <span class="font-medium text-slate-200">{{ sync_state.charts_synced_at | timestamp }}</span>
-      <span class="ml-1 text-slate-500">· Source: Spotify Podcast Charts</span>
+    {# Chart Source Switcher #}
+    <div class="flex flex-wrap items-center gap-1.5" role="group" aria-label="Chart source">
+      <span class="mr-1 text-xs text-slate-500">Source:</span>
+      {% for src in chart_sources %}
+        <button
+          type="button"
+          hx-get="/partials/charts?source={{ src.id }}"
+          hx-target="#charts-container"
+          hx-swap="outerHTML"
+          class="rounded-lg border px-2.5 py-1 text-xs font-medium transition {% if current_source == src.id %}border-spotify-500/50 bg-spotify-500/15 text-spotify-400{% else %}border-slate-800 bg-slate-900/80 text-slate-400 hover:border-slate-700 hover:text-slate-200{% endif %}"
+        >
+          {{ src.label }}
+        </button>
+      {% endfor %}
     </div>
-    <button
-      type="button"
-      hx-post="/sync/charts"
-      hx-target="#charts-container"
-      hx-swap="outerHTML"
-      hx-disabled-elt="this"
-      class="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800/90 px-3 py-1.5 text-xs font-medium text-slate-200 transition hover:border-slate-600 hover:bg-slate-800 disabled:opacity-60"
-    >
-      <svg class="htmx-indicator h-3.5 w-3.5 animate-spin" viewBox="0 0 24 24" fill="none">
-        <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
-        <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v4a4 4 0 00-4 4H4z"></path>
-      </svg>
-      <span>Refresh Charts</span>
-    </button>
+
+    <div class="flex items-center gap-3">
+      <span class="hidden sm:inline text-xs tabular-nums text-slate-500">
+        Updated {{ sync_state.charts_synced_at | timestamp }}
+      </span>
+      <button
+        type="button"
+        hx-post="/sync/charts"
+        hx-include="#charts-source-input"
+        hx-target="#charts-container"
+        hx-swap="outerHTML"
+        hx-disabled-elt="this"
+        class="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800/90 px-3 py-1.5 text-xs font-medium text-slate-200 transition hover:border-slate-600 hover:bg-slate-800 disabled:opacity-60"
+      >
+        <svg class="htmx-indicator h-3.5 w-3.5 animate-spin" viewBox="0 0 24 24" fill="none">
+          <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
+          <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v4a4 4 0 00-4 4H4z"></path>
+        </svg>
+        <span>Refresh Charts</span>
+      </button>
+    </div>
   </div>
 
   {% if sync_state.charts_status == 'error' and sync_state.charts_error %}
     <div class="mb-4 rounded-lg border border-amber-500/30 bg-amber-950/30 px-4 py-3 text-xs text-amber-200">
       <strong>Charts refresh issue:</strong> {{ sync_state.charts_error }}
-      {% if uk_charts or us_charts %}
+      {% if left_charts or right_charts %}
         <span class="text-amber-300/80"> Showing last cached charts below.</span>
       {% endif %}
     </div>
   {% endif %}
 
   <div class="grid grid-cols-1 gap-6 xl:grid-cols-2">
-    {{ chart_column("United Kingdom — Top 20", "🇬🇧", uk_charts) }}
-    {{ chart_column("United States — Top 20", "🇺🇸", us_charts) }}
+    {{ chart_column(chart_spec.left_title, chart_spec.left_subtitle, chart_spec.left_icon, left_charts, is_spotify) }}
+    {{ chart_column(chart_spec.right_title, chart_spec.right_subtitle, chart_spec.right_icon, right_charts, is_spotify) }}
   </div>
 </div>

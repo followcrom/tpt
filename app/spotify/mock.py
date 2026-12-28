@@ -233,3 +233,12 @@ class MockSpotifyClient:
     async def remove_episode_from_library(self, episode_id: str) -> None:
         """Mock no-op for removing an episode from 'Your Episodes'."""
         return None
+
+    async def play_episode(
+        self,
+        episode_id: str,
+        *,
+        position_ms: int | None = None,
+    ) -> str:
+        """Mock Spotify Connect playback."""
+        return "Mock Spotify Player"

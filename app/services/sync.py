@@ -147,7 +147,11 @@ class SyncService:
 
     async def _sync_charts_locked(self) -> tuple[bool, str | None]:
         try:
-            charts_by_region = await self.charts_client.fetch_uk_and_us()
+            fetch_all = getattr(self.charts_client, "fetch_all_charts", None)
+            if callable(fetch_all):
+                charts_by_region = await fetch_all()
+            else:
+                charts_by_region = await self.charts_client.fetch_uk_and_us()
         except ChartsFetchError as exc:
             logger.warning("Top 20 podcast charts fetch failed: %s", exc)
             self.store.set_sync_meta(

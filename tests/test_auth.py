@@ -102,7 +102,10 @@ async def test_oauth_authorize_exchange_and_auto_refresh(tmp_path: Path) -> None
         query = parse_qs(parsed.query)
         assert parsed.netloc == "accounts.spotify.com"
         assert "user-library-read" in query["scope"][0]
+        assert "user-library-modify" in query["scope"][0]
         assert "user-read-playback-position" in query["scope"][0]
+        assert "user-modify-playback-state" in query["scope"][0]
+        assert "user-read-playback-state" in query["scope"][0]
         state = query["state"][0]
 
         await provider.exchange_code(code="code-abc", state=state)

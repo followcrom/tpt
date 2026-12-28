@@ -20,8 +20,9 @@ A personal Spotify podcast dashboard built with **Python 3.15**, **Starlette**, 
 ## Quick Start (Python 3.15 + `uv`)
 
 ```bash
-cp .env.example .env
-uv sync --python 3.15
+cd /home/followcrom/projects/tpt
+source .venv/bin/activate
+uv run uvicorn app.main:app --host 127.0.0.1 --port 8000 --reload
 ```
 
 ### Option 1: Try Immediately with Mock Data (No Token Needed)

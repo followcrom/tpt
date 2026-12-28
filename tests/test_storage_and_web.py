@@ -14,7 +14,7 @@ from app.config import Settings
 from app.main import create_app
 from app.models import Episode, Show
 from app.storage.db import PodcastStore
-from app.web.filters import format_duration, format_release_date
+from app.web.filters import first_line, format_duration, format_release_date
 
 
 def test_format_duration_and_release_date_filters() -> None:
@@ -28,6 +28,9 @@ def test_format_duration_and_release_date_filters() -> None:
     assert "(Yesterday)" in format_release_date((today - timedelta(days=1)).isoformat())
     assert "(3 days ago)" in format_release_date((today - timedelta(days=3)).isoformat())
     assert "(2 weeks ago)" in format_release_date((today - timedelta(days=14)).isoformat())
+
+    assert first_line("\n  First line here.  \nSecond line ignored.") == "First line here."
+    assert first_line("") == ""
 
 
 def test_store_filtering_sorting_and_charts_followed_match(tmp_path: Path) -> None:
@@ -45,9 +48,36 @@ def test_store_filtering_sorting_and_charts_followed_match(tmp_path: Path) -> No
     ]
     store.replace_library(shows, episodes)
 
-    # Sorted newest-first
+    # Sorted newest-first by release date (default)
     all_eps = store.query_episodes()
     assert [e.id for e in all_eps] == ["e2", "e3", "e1"]
+
+    # Sorted alphabetically by podcast title, then newest release date within each show
+    by_podcast = store.query_episodes(sort_by="podcast")
+    assert [e.id for e in by_podcast] == ["e3", "e1", "e2"]
+
+    # Sorted by added to list (saved episodes first by added_at DESC)
+    store.replace_saved_episodes(
+        [
+            Episode(
+                "e1",
+                "s1",
+                "Older Security Deep Dive",
+                "Firewall architecture",
+                "2026-12-20",
+                "day",
+                3600_000,
+                "",
+                "",
+                False,
+                0,
+                added_at="2026-12-28T10:00:00Z",
+                show_name="Alpha Pod",
+            )
+        ]
+    )
+    by_added = store.query_episodes(sort_by="added")
+    assert by_added[0].id == "e1"
 
     # Unplayed only (includes unplayed + in_progress, excludes fully_played)
     unplayed = store.query_episodes(unplayed_only=True)
@@ -77,35 +107,144 @@ def test_dashboard_mock_mode_feed_filters_and_side_by_side_charts(tmp_path: Path
         resp = client.get("/")
         assert resp.status_code == 200
         assert "Top Podcast Tracker" in resp.text
+        assert 'class="hero-banner"' in resp.text
+        assert 'class="sticky-nav"' in resp.text
+        assert 'id="hero-stats"' in resp.text
+        assert "5 followed shows" in resp.text
         assert "AUTH_MODE: manual" in resp.text
         assert "MOCK DATA" in resp.text
         assert "The Rest Is Politics" in resp.text
         assert "United Kingdom — Top 20" in resp.text
         assert "United States — Top 20" in resp.text
         assert "Open in Spotify" in resp.text
-        assert "Add to Episodes" in resp.text
+        assert "Add to Your Episodes" in resp.text
         assert "(3 days ago)" in resp.text
 
-        # Search bar, show dropdown, unplayed toggle, episode descriptions, and feed publisher are removed
+        # Compact Inbox (Option A) layout without description or old filter bar
         assert 'id="feed-filters"' not in resp.text
         assert "Unplayed only" not in resp.text
-        assert "Alastair and Rory unpack this week's fiscal announcements" not in resp.text
+        assert "Alastair and Rory unpack" not in resp.text
+        assert "episode-inbox" in resp.text
+        assert "episode-row--played" in resp.text
+        assert "episode-row--in-progress" in resp.text
+        assert "episode-row--unplayed" in resp.text
+        assert "episode-check--played" in resp.text
+        assert "episode-check--in-progress" in resp.text
+        assert "episode-inline-progress__fill" in resp.text
+        assert 'aria-label="Mark as played"' in resp.text
+        assert 'aria-label="Mark as unplayed"' in resp.text
+        assert "Sort by:" in resp.text
+        assert "Release date" in resp.text
+        assert "Added to list" in resp.text
+        assert "Podcast" in resp.text
 
-        # Add an episode to Your Episodes -> persists across page reload and updates Your Episodes tab
+        # Sort by Podcast alphabetically puts Acquired ahead of The Rest Is Politics
+        sorted_pod = client.get("/partials/feed", params={"sort": "podcast"})
+        assert sorted_pod.status_code == 200
+        assert sorted_pod.text.index("Acquired") < sorted_pod.text.index("The Rest Is Politics")
+
+        # Sort by Added to list works
+        sorted_added = client.get("/partials/feed", params={"sort": "added"})
+        assert sorted_added.status_code == 200
+
+        # Add an episode to Your Episodes -> bookmark flips to saved/remove state
         save_resp = client.post("/episodes/mock_ep_04/save")
         assert save_resp.status_code == 200
-        assert "In Your Episodes" in save_resp.text
+        assert "episode-icon-btn--saved" in save_resp.text
+        assert "Remove from Your Episodes" in save_resp.text
+        assert "/episodes/mock_ep_04/remove?source=feed" in save_resp.text
         assert 'id="your-episodes-container"' in save_resp.text
 
         your_eps_tab = client.get("/?tab=your-episodes")
         assert your_eps_tab.status_code == 200
         assert "Your Episodes" in your_eps_tab.text
         assert "The Red Team Who Walked In" in your_eps_tab.text
+        assert "Played/Unplayed status unavailable" not in your_eps_tab.text
 
-        # Remove an episode from Your Episodes
+        # Sort controls on Your Episodes tab work
+        your_sorted_pod = client.get("/partials/your-episodes", params={"sort": "podcast"})
+        assert your_sorted_pod.status_code == 200
+        assert your_sorted_pod.text.index("Darknet Diaries") < your_sorted_pod.text.index("The Rest Is Politics")
+
+        your_sorted_rel = client.get("/partials/your-episodes", params={"sort": "release_date"})
+        assert your_sorted_rel.status_code == 200
+
+        # Clicking the saved bookmark on the feed flips it back to unsaved
+        feed_remove_resp = client.post("/episodes/mock_ep_04/remove", params={"source": "feed"})
+        assert feed_remove_resp.status_code == 200
+        assert "Add to Your Episodes" in feed_remove_resp.text
+        assert "The Red Team Who Walked In" not in feed_remove_resp.text
+
+        # Re-add and test removal from the Your Episodes tab as well
+        client.post("/episodes/mock_ep_04/save")
         remove_resp = client.post("/episodes/mock_ep_04/remove")
         assert remove_resp.status_code == 200
         assert "The Red Team Who Walked In" not in remove_resp.text.split('id="feed-container"')[0]
+
+        # Toggle played/unplayed from Latest Episodes -> updates both tabs & survives re-sync
+        mark_played = client.post(
+            "/episodes/mock_ep_01/played",
+            params={"source": "feed"},
+            data={"status": "played"},
+        )
+        assert mark_played.status_code == 200
+        assert 'id="your-episodes-container"' in mark_played.text
+        # Verify override survives a full Sync Now
+        resync = client.post("/sync")
+        assert resync.status_code == 200
+        feed_after = client.get("/partials/feed")
+        assert feed_after.status_code == 200
+        cards_after = [c.split("</article>")[0] for c in feed_after.text.split("<article ")[1:]]
+        ep01_card = next(c for c in cards_after if "/episodes/mock_ep_01/played" in c)
+        assert "episode-row--played" in ep01_card
+        assert "episode-check--played" in ep01_card
+
+        # Toggle back to unplayed from Your Episodes tab
+        mark_unplayed = client.post(
+            "/episodes/mock_ep_01/played",
+            params={"source": "your_episodes"},
+            data={"status": "unplayed"},
+        )
+        assert mark_unplayed.status_code == 200
+        assert 'id="feed-container"' in mark_unplayed.text
+        feed_reverted = client.get("/partials/feed")
+        cards_reverted = [c.split("</article>")[0] for c in feed_reverted.text.split("<article ")[1:]]
+        ep01_card_reverted = next(c for c in cards_reverted if "/episodes/mock_ep_01/played" in c)
+        assert "episode-row--unplayed" in ep01_card_reverted
+        assert "episode-check--unplayed" in ep01_card_reverted
+
+        # Spotify Connect Play button is rendered and triggers playback (resuming in-progress episodes)
+        assert 'hx-post="/episodes/mock_ep_02/play?context=feed"' in feed_reverted.text
+        play_resp = client.post("/episodes/mock_ep_02/play", params={"context": "feed"})
+        assert play_resp.status_code == 200
+        assert "episode-icon-btn--playing" in play_resp.text
+        assert "Playing" in play_resp.text
+        assert "Mock Spotify Player" in play_resp.text
+        assert "(resumed)" in play_resp.text
+
+        # Multi-source Charts switcher works for Spotify Trending, Apple Podcasts, and Pocket Casts
+        apple_charts = client.get("/partials/charts", params={"source": "apple"})
+        assert apple_charts.status_code == 200
+        assert "Apple Podcasts Top 20" in apple_charts.text
+        assert "In Our Time" in apple_charts.text
+        assert "open.spotify.com/search/" in apple_charts.text
+
+        pc_charts = client.get("/partials/charts", params={"source": "pocketcasts"})
+        assert pc_charts.status_code == 200
+        assert "Trending Now" in pc_charts.text
+        assert "Most Popular" in pc_charts.text
+        assert "Machine Gods" in pc_charts.text
+
+        trend_charts = client.get("/partials/charts", params={"source": "spotify_trending"})
+        assert trend_charts.status_code == 200
+        assert "United Kingdom — Trending" in trend_charts.text
+        assert "Always On with Marina Hyde" in trend_charts.text
+
+        # Static plain CSS stylesheet is served
+        css_resp = client.get("/static/styles.css")
+        assert css_resp.status_code == 200
+        assert ".episode-inbox" in css_resp.text
+        assert ".episode-row--played" in css_resp.text
 
         # Health endpoint
         health = client.get("/health")

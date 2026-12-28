@@ -9,7 +9,7 @@ import pytest
 
 from app.auth import ManualAuthProvider, TokenExpiredError
 from app.charts import ChartsClient, ChartsFetchError
-from app.spotify import SpotifyClient
+from app.spotify import SpotifyAPIError, SpotifyClient
 
 
 class _RefreshingAuthStub:
@@ -396,3 +396,160 @@ async def test_charts_client_parses_uk_and_us_top_20_and_handles_failure() -> No
     async with httpx.AsyncClient(transport=httpx.MockTransport(fail_handler)) as http_client:
         with pytest.raises(ChartsFetchError, match="podcastcharts.byspotify.com"):
             await ChartsClient(http_client=http_client).fetch_uk_and_us()
+
+
+@pytest.mark.asyncio
+async def test_charts_client_fetches_spotify_trending_apple_and_pocketcasts() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        host = request.url.host
+        path = request.url.path
+        if host == "podcastcharts.byspotify.com":
+            region = request.url.params.get("region", "gb")
+            kind = "trend" if "trending" in path else "top"
+            return httpx.Response(
+                200,
+                json=[
+                    {
+                        "showUri": f"spotify:show:{kind}_{region}_1",
+                        "showName": f"{kind.title()} {region.upper()} Show",
+                        "showPublisher": "Spotify Pub",
+                        "showImageUrl": "https://img/s.jpg",
+                        "showDescription": "Desc",
+                        "chartRankMove": "NEW",
+                    }
+                ],
+            )
+        if host == "rss.marketingtools.apple.com":
+            region = "gb" if "/gb/" in path else "us"
+            return httpx.Response(
+                200,
+                json={
+                    "feed": {
+                        "results": [
+                            {
+                                "id": f"apple_{region}_1",
+                                "name": f"Apple {region.upper()} Podcast",
+                                "artistName": "Apple Artist",
+                                "artworkUrl100": "https://is1-ssl.mzstatic.com/100x100bb.png",
+                                "genres": [{"name": "History"}, {"name": "News"}],
+                                "url": f"https://podcasts.apple.com/{region}/podcast/id1",
+                            }
+                        ]
+                    }
+                },
+            )
+        if host == "lists.pocketcasts.com":
+            kind = "Trending" if "trending" in path else "Popular"
+            return httpx.Response(
+                200,
+                json={
+                    "podcasts": [
+                        {
+                            "uuid": "abc-123",
+                            "title": f"Pocket Casts {kind} Pod",
+                            "author": "Indie Host",
+                            "description": "Great independent podcast.",
+                            "website": "https://example.com",
+                        }
+                    ]
+                },
+            )
+        return httpx.Response(404)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http_client:
+        all_charts = await ChartsClient(limit=20, http_client=http_client).fetch_all_charts()
+
+    assert set(all_charts.keys()) == {
+        "gb",
+        "us",
+        "spotify_trending_gb",
+        "spotify_trending_us",
+        "apple_gb",
+        "apple_us",
+        "pocketcasts_trending",
+        "pocketcasts_popular",
+    }
+    assert all_charts["apple_gb"][0].description == "History · News"
+    assert "200x200bb.png" in all_charts["apple_gb"][0].image_url
+    assert all_charts["pocketcasts_trending"][0].external_url == "https://pca.st/podcast/abc-123"
+    assert "abc-123.webp" in all_charts["pocketcasts_trending"][0].image_url
+
+
+@pytest.mark.asyncio
+async def test_spotify_client_play_episode_and_device_fallback() -> None:
+    import json
+
+    requests_seen: list[tuple[str, str, dict[str, object] | None]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content.decode("utf-8")) if request.content else None
+        requests_seen.append((request.method, str(request.url), body))
+
+        if request.url.path == "/v1/me/player/play":
+            if "device_id=dev-mac" in str(request.url):
+                return httpx.Response(204)
+            # First call without device_id simulates no active device
+            return httpx.Response(404, json={"error": {"status": 404, "message": "No active device"}})
+
+        if request.url.path == "/v1/me/player/devices":
+            return httpx.Response(
+                200,
+                json={
+                    "devices": [
+                        {"id": "dev-restricted", "name": "TV", "is_restricted": True, "is_active": False},
+                        {"id": "dev-mac", "name": "MacBook Pro", "is_restricted": False, "is_active": False},
+                    ]
+                },
+            )
+        return httpx.Response(404)
+
+    auth = ManualAuthProvider(initial_token="valid-token")
+    async with httpx.AsyncClient(
+        base_url="https://api.spotify.com",
+        transport=httpx.MockTransport(handler),
+    ) as http_client:
+        client = SpotifyClient(auth=auth, http_client=http_client)
+        device_name = await client.play_episode("ep123", position_ms=42_000)
+
+    assert device_name == "MacBook Pro"
+    assert len(requests_seen) == 3
+    assert requests_seen[0][0] == "PUT"
+    assert requests_seen[0][2] == {"uris": ["spotify:episode:ep123"], "position_ms": 42_000}
+    assert requests_seen[1][0] == "GET"
+    assert "/v1/me/player/devices" in requests_seen[1][1]
+    assert requests_seen[2][0] == "PUT"
+    assert "device_id=dev-mac" in requests_seen[2][1]
+    assert requests_seen[2][2] == {"uris": ["spotify:episode:ep123"], "position_ms": 42_000}
+
+
+@pytest.mark.asyncio
+async def test_spotify_client_play_episode_no_devices_and_premium_errors() -> None:
+    def no_devices_handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/v1/me/player/play":
+            return httpx.Response(404, json={"error": {"status": 404, "message": "No active device"}})
+        if request.url.path == "/v1/me/player/devices":
+            return httpx.Response(200, json={"devices": []})
+        return httpx.Response(404)
+
+    auth = ManualAuthProvider(initial_token="valid-token")
+    async with httpx.AsyncClient(
+        base_url="https://api.spotify.com",
+        transport=httpx.MockTransport(no_devices_handler),
+    ) as http_client:
+        client = SpotifyClient(auth=auth, http_client=http_client)
+        with pytest.raises(SpotifyAPIError, match="No active Spotify device found"):
+            await client.play_episode("ep123")
+
+    def premium_handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            403,
+            json={"error": {"status": 403, "message": "Player command failed: Premium required"}},
+        )
+
+    async with httpx.AsyncClient(
+        base_url="https://api.spotify.com",
+        transport=httpx.MockTransport(premium_handler),
+    ) as http_client:
+        client = SpotifyClient(auth=auth, http_client=http_client)
+        with pytest.raises(SpotifyAPIError, match="Spotify Premium is required"):
+            await client.play_episode("ep123")

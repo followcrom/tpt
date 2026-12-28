@@ -1,7 +1,8 @@
-"""Fetcher for Spotify Top 20 UK (gb) & US (us) podcast charts."""
+"""Fetchers for multi-platform Top 20 podcast charts (Spotify, Apple Podcasts, Pocket Casts)."""
 
 from __future__ import annotations
 
+import asyncio
 from datetime import datetime, timezone
 from typing import Any
 
@@ -11,7 +12,70 @@ from app.models import ChartEntry
 from app.spotify.mock import _svg_data_uri
 
 SPOTIFY_CHARTS_TOP_URL = "https://podcastcharts.byspotify.com/api/charts/top-podcasts"
+SPOTIFY_CHARTS_TRENDING_URL = "https://podcastcharts.byspotify.com/api/charts/trending"
+APPLE_CHARTS_URL_TEMPLATE = "https://rss.marketingtools.apple.com/api/v2/{region}/podcasts/top/{limit}/podcasts.json"
+POCKETCASTS_TRENDING_URL = "https://lists.pocketcasts.com/trending.json"
+POCKETCASTS_POPULAR_URL = "https://lists.pocketcasts.com/popular.json"
+
 CHART_REGIONS = ("gb", "us")
+
+# Canonical source definitions for the Charts tab switcher
+CHART_SOURCES: tuple[dict[str, str], ...] = (
+    {
+        "id": "spotify_top",
+        "label": "Spotify Top 20",
+        "source_name": "Spotify Podcast Charts",
+        "left_key": "gb",
+        "left_title": "United Kingdom — Top 20",
+        "left_subtitle": "Spotify Top 20 Podcasts",
+        "left_icon": "🇬🇧",
+        "right_key": "us",
+        "right_title": "United States — Top 20",
+        "right_subtitle": "Spotify Top 20 Podcasts",
+        "right_icon": "🇺🇸",
+    },
+    {
+        "id": "spotify_trending",
+        "label": "Spotify Trending",
+        "source_name": "Spotify Trending Charts",
+        "left_key": "spotify_trending_gb",
+        "left_title": "United Kingdom — Trending",
+        "left_subtitle": "Spotify Fastest-Rising Shows",
+        "left_icon": "🇬🇧",
+        "right_key": "spotify_trending_us",
+        "right_title": "United States — Trending",
+        "right_subtitle": "Spotify Fastest-Rising Shows",
+        "right_icon": "🇺🇸",
+    },
+    {
+        "id": "apple",
+        "label": "Apple Podcasts",
+        "source_name": "Apple Podcasts Top Charts",
+        "left_key": "apple_gb",
+        "left_title": "United Kingdom — Top 20",
+        "left_subtitle": "Apple Podcasts Top 20",
+        "left_icon": "🇬🇧",
+        "right_key": "apple_us",
+        "right_title": "United States — Top 20",
+        "right_subtitle": "Apple Podcasts Top 20",
+        "right_icon": "🇺🇸",
+    },
+    {
+        "id": "pocketcasts",
+        "label": "Pocket Casts",
+        "source_name": "Pocket Casts Discover Charts",
+        "left_key": "pocketcasts_trending",
+        "left_title": "Trending Now",
+        "left_subtitle": "Pocket Casts Hourly Trending",
+        "left_icon": "🔥",
+        "right_key": "pocketcasts_popular",
+        "right_title": "Most Popular",
+        "right_subtitle": "Pocket Casts Top Listeners",
+        "right_icon": "⭐",
+    },
+)
+
+CHART_SOURCES_BY_ID: dict[str, dict[str, str]] = {src["id"]: src for src in CHART_SOURCES}
 
 
 class ChartsFetchError(Exception):
@@ -26,9 +90,9 @@ def _extract_show_id(show_uri: str) -> str:
     return ""
 
 
-def _parse_chart_payload(region: str, payload: Any, limit: int = 20) -> list[ChartEntry]:
+def _parse_spotify_chart_payload(chart_key: str, payload: Any, limit: int = 20) -> list[ChartEntry]:
     if not isinstance(payload, list):
-        raise ChartsFetchError(f"Unexpected chart payload format for region '{region}'.")
+        raise ChartsFetchError(f"Unexpected Spotify chart payload format for '{chart_key}'.")
 
     now_iso = datetime.now(timezone.utc).isoformat(timespec="seconds")
     entries: list[ChartEntry] = []
@@ -45,7 +109,7 @@ def _parse_chart_payload(region: str, payload: Any, limit: int = 20) -> list[Cha
 
         entries.append(
             ChartEntry(
-                region=region.lower(),
+                region=chart_key.lower(),
                 rank=index,
                 show_id=show_id,
                 show_uri=show_uri,
@@ -62,8 +126,89 @@ def _parse_chart_payload(region: str, payload: Any, limit: int = 20) -> list[Cha
     return entries
 
 
+def _parse_apple_chart_payload(chart_key: str, payload: Any, limit: int = 20) -> list[ChartEntry]:
+    feed = payload.get("feed") if isinstance(payload, dict) else None
+    results = feed.get("results") if isinstance(feed, dict) else None
+    if not isinstance(results, list):
+        raise ChartsFetchError(f"Unexpected Apple Podcasts payload format for '{chart_key}'.")
+
+    now_iso = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    entries: list[ChartEntry] = []
+
+    for index, item in enumerate(results[:limit], start=1):
+        if not isinstance(item, dict):
+            continue
+        genres = [
+            str(g.get("name")).strip()
+            for g in (item.get("genres") or [])
+            if isinstance(g, dict) and g.get("name")
+        ]
+        artwork = str(item.get("artworkUrl100") or "").strip()
+        if "100x100bb" in artwork:
+            artwork = artwork.replace("100x100bb", "200x200bb")
+
+        entries.append(
+            ChartEntry(
+                region=chart_key.lower(),
+                rank=index,
+                show_id="",
+                show_uri=f"apple:podcast:{item.get('id') or ''}",
+                show_name=str(item.get("name") or "Untitled Podcast"),
+                publisher=str(item.get("artistName") or ""),
+                description=" · ".join(genres),
+                image_url=artwork,
+                external_url=str(item.get("url") or ""),
+                rank_move="UNCHANGED",
+                fetched_at=now_iso,
+            )
+        )
+
+    return entries
+
+
+def _parse_pocketcasts_chart_payload(chart_key: str, payload: Any, limit: int = 20) -> list[ChartEntry]:
+    podcasts = payload.get("podcasts") if isinstance(payload, dict) else None
+    if not isinstance(podcasts, list):
+        raise ChartsFetchError(f"Unexpected Pocket Casts payload format for '{chart_key}'.")
+
+    now_iso = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    entries: list[ChartEntry] = []
+
+    for index, item in enumerate(podcasts[:limit], start=1):
+        if not isinstance(item, dict):
+            continue
+        uuid = str(item.get("uuid") or "").strip()
+        image_url = (
+            f"https://static.pocketcasts.com/discover/images/webp/200/{uuid}.webp"
+            if uuid
+            else ""
+        )
+        external_url = (
+            f"https://pca.st/podcast/{uuid}"
+            if uuid
+            else str(item.get("website") or "").strip()
+        )
+        entries.append(
+            ChartEntry(
+                region=chart_key.lower(),
+                rank=index,
+                show_id="",
+                show_uri=f"pocketcasts:podcast:{uuid}" if uuid else "",
+                show_name=str(item.get("title") or "Untitled Podcast"),
+                publisher=str(item.get("author") or ""),
+                description=str(item.get("description") or ""),
+                image_url=image_url,
+                external_url=external_url,
+                rank_move="UNCHANGED",
+                fetched_at=now_iso,
+            )
+        )
+
+    return entries
+
+
 class ChartsClient:
-    """Fetches Spotify's public Top Podcasts charts for UK (gb) and US (us)."""
+    """Fetches public Top 20 charts from Spotify (Top & Trending), Apple Podcasts, and Pocket Casts."""
 
     def __init__(
         self,
@@ -74,44 +219,77 @@ class ChartsClient:
         self.limit = limit
         self._external_client = http_client
 
-    async def fetch_region(self, region: str) -> list[ChartEntry]:
-        region_code = region.strip().lower()
-        params = {"region": region_code}
+    async def _get_json(
+        self,
+        client: httpx.AsyncClient,
+        url: str,
+        *,
+        params: dict[str, Any] | None = None,
+        label: str,
+    ) -> Any:
         headers = {
             "Accept": "application/json",
             "User-Agent": "TopPodcastTracker/0.1 (+personal-dashboard)",
         }
-
         try:
-            if self._external_client is not None:
-                response = await self._external_client.get(
-                    SPOTIFY_CHARTS_TOP_URL, params=params, headers=headers
-                )
-            else:
-                async with httpx.AsyncClient(timeout=15.0, follow_redirects=True) as client:
-                    response = await client.get(
-                        SPOTIFY_CHARTS_TOP_URL, params=params, headers=headers
-                    )
+            response = await client.get(url, params=params, headers=headers)
         except httpx.HTTPError as exc:
-            raise ChartsFetchError(
-                f"Could not reach podcastcharts.byspotify.com for '{region_code.upper()}': {exc}"
-            ) from exc
+            raise ChartsFetchError(f"Could not reach {label}: {exc}") from exc
 
         if response.status_code >= 400:
-            raise ChartsFetchError(
-                f"Charts endpoint returned HTTP {response.status_code} for '{region_code.upper()}'."
-            )
+            raise ChartsFetchError(f"{label} returned HTTP {response.status_code}.")
 
         try:
-            payload = response.json()
+            return response.json()
         except ValueError as exc:
-            raise ChartsFetchError(
-                f"Invalid JSON returned for '{region_code.upper()}' chart."
-            ) from exc
+            raise ChartsFetchError(f"Invalid JSON returned from {label}.") from exc
 
-        return _parse_chart_payload(region_code, payload, limit=self.limit)
+    async def _fetch_spotify_top(self, client: httpx.AsyncClient, region: str) -> list[ChartEntry]:
+        region_code = region.strip().lower()
+        payload = await self._get_json(
+            client,
+            SPOTIFY_CHARTS_TOP_URL,
+            params={"region": region_code},
+            label=f"podcastcharts.byspotify.com ({region_code.upper()})",
+        )
+        return _parse_spotify_chart_payload(region_code, payload, limit=self.limit)
+
+    async def _fetch_spotify_trending(self, client: httpx.AsyncClient, region: str) -> list[ChartEntry]:
+        region_code = region.strip().lower()
+        payload = await self._get_json(
+            client,
+            SPOTIFY_CHARTS_TRENDING_URL,
+            params={"region": region_code},
+            label=f"Spotify Trending ({region_code.upper()})",
+        )
+        return _parse_spotify_chart_payload(
+            f"spotify_trending_{region_code}", payload, limit=self.limit
+        )
+
+    async def _fetch_apple(self, client: httpx.AsyncClient, region: str) -> list[ChartEntry]:
+        region_code = region.strip().lower()
+        url = APPLE_CHARTS_URL_TEMPLATE.format(region=region_code, limit=self.limit)
+        payload = await self._get_json(
+            client,
+            url,
+            label=f"Apple Podcasts ({region_code.upper()})",
+        )
+        return _parse_apple_chart_payload(f"apple_{region_code}", payload, limit=self.limit)
+
+    async def _fetch_pocketcasts(
+        self, client: httpx.AsyncClient, chart_key: str, url: str, label: str
+    ) -> list[ChartEntry]:
+        payload = await self._get_json(client, url, label=label)
+        return _parse_pocketcasts_chart_payload(chart_key, payload, limit=self.limit)
+
+    async def fetch_region(self, region: str) -> list[ChartEntry]:
+        if self._external_client is not None:
+            return await self._fetch_spotify_top(self._external_client, region)
+        async with httpx.AsyncClient(timeout=15.0, follow_redirects=True) as client:
+            return await self._fetch_spotify_top(client, region)
 
     async def fetch_uk_and_us(self) -> dict[str, list[ChartEntry]]:
+        """Fetch Spotify Top 20 UK & US charts."""
         results: dict[str, list[ChartEntry]] = {}
         errors: list[str] = []
 
@@ -125,14 +303,61 @@ class ChartsClient:
             raise ChartsFetchError(" | ".join(errors))
         return results
 
+    async def fetch_all_charts(self) -> dict[str, list[ChartEntry]]:
+        """Fetch Spotify Top 20, Spotify Trending, Apple Podcasts, and Pocket Casts concurrently."""
+
+        async def _run(client: httpx.AsyncClient) -> dict[str, list[ChartEntry]]:
+            tasks: list[tuple[str, Any]] = [
+                ("gb", self._fetch_spotify_top(client, "gb")),
+                ("us", self._fetch_spotify_top(client, "us")),
+                ("spotify_trending_gb", self._fetch_spotify_trending(client, "gb")),
+                ("spotify_trending_us", self._fetch_spotify_trending(client, "us")),
+                ("apple_gb", self._fetch_apple(client, "gb")),
+                ("apple_us", self._fetch_apple(client, "us")),
+                (
+                    "pocketcasts_trending",
+                    self._fetch_pocketcasts(
+                        client, "pocketcasts_trending", POCKETCASTS_TRENDING_URL, "Pocket Casts Trending"
+                    ),
+                ),
+                (
+                    "pocketcasts_popular",
+                    self._fetch_pocketcasts(
+                        client, "pocketcasts_popular", POCKETCASTS_POPULAR_URL, "Pocket Casts Popular"
+                    ),
+                ),
+            ]
+            settled = await asyncio.gather(*(coro for _, coro in tasks), return_exceptions=True)
+
+            results: dict[str, list[ChartEntry]] = {}
+            errors: list[str] = []
+            for (key, _), outcome in zip(tasks, settled):
+                if isinstance(outcome, Exception):
+                    errors.append(str(outcome))
+                else:
+                    results[key] = outcome
+
+            if not results and errors:
+                raise ChartsFetchError(" | ".join(errors))
+            return results
+
+        if self._external_client is not None:
+            return await _run(self._external_client)
+        async with httpx.AsyncClient(timeout=15.0, follow_redirects=True) as client:
+            return await _run(client)
+
 
 class MockChartsClient:
-    """Realistic mock UK & US Top 20 podcast charts for MOCK_DATA=true."""
+    """Realistic mock charts across Spotify Top, Spotify Trending, Apple Podcasts, and Pocket Casts."""
 
     def __init__(self, limit: int = 20) -> None:
         self.limit = limit
 
     async def fetch_uk_and_us(self) -> dict[str, list[ChartEntry]]:
+        all_charts = await self.fetch_all_charts()
+        return {"gb": all_charts["gb"], "us": all_charts["us"]}
+
+    async def fetch_all_charts(self) -> dict[str, list[ChartEntry]]:
         now_iso = datetime.now(timezone.utc).isoformat(timespec="seconds")
 
         uk_raw = [
@@ -181,19 +406,67 @@ class MockChartsClient:
             ("Planet Money", "NPR", "UNCHANGED", "us_show_20", "#166534", "#4ade80"),
         ]
 
-        def _build(region: str, items: list[tuple[str, str, str, str, str, str]]) -> list[ChartEntry]:
+        trending_uk_raw = [
+            ("Always On with Marina Hyde", "Goalhanger", "NEW", "trend_uk_01", "#312e81", "#6366f1"),
+            ("Fin vs History", "Fin Taylor & Horatio Gould", "UP", "trend_uk_02", "#7c2d12", "#f59e0b"),
+            ("The Rest Is Science", "Goalhanger", "UP", "trend_uk_03", "#065f46", "#10b981"),
+            ("The Rest Is History", "Goalhanger", "UNCHANGED", "7Cvsbcjhtur7nplC148TWy", "#7c2d12", "#ea580c"),
+            ("Darknet Diaries", "Jack Rhysider", "UP", "4XPl3uEEL9hvqMkoZrzbx5", "#18181b", "#dc2626"),
+        ]
+
+        trending_us_raw = [
+            ("Machine Gods", "NPR", "NEW", "trend_us_01", "#0c4a6e", "#0284c7"),
+            ("Paper Trail", "ProPublica", "UP", "trend_us_02", "#7f1d1d", "#ef4444"),
+            ("Hard Fork", "The New York Times", "UP", "44fllMHilHJH2i0hrASy74", "#4c1d95", "#a855f7"),
+            ("Acquired", "Ben Gilbert and David Rosenthal", "UNCHANGED", "7Fj0XEuUQLUqoMZQdsLXqp", "#064e3b", "#10b981"),
+            ("Search Engine", "PJ Vogt", "NEW", "trend_us_05", "#14532d", "#22c55e"),
+        ]
+
+        apple_uk_raw = [
+            ("The Rest Is History", "Goalhanger", "History", "https://podcasts.apple.com/gb/podcast/id1537788786", "#7c2d12", "#ea580c"),
+            ("No Such Thing As A Fish", "No Such Thing As A Fish", "Comedy · Science", "https://podcasts.apple.com/gb/podcast/id840986946", "#164e63", "#06b6d4"),
+            ("The News Agents", "Global", "News", "https://podcasts.apple.com/gb/podcast/id1640878689", "#0f172a", "#0284c7"),
+            ("In Our Time", "BBC Radio 4", "History · Science", "https://podcasts.apple.com/gb/podcast/id73330895", "#1e3a8a", "#3b82f6"),
+            ("The Rest Is Politics", "Goalhanger", "News · Politics", "https://podcasts.apple.com/gb/podcast/id1611374685", "#1e3a8a", "#60a5fa"),
+        ]
+
+        apple_us_raw = [
+            ("The Daily", "The New York Times", "News", "https://podcasts.apple.com/us/podcast/id1200361736", "#0f172a", "#475569"),
+            ("Hard Fork", "The New York Times", "Technology", "https://podcasts.apple.com/us/podcast/id1528594034", "#4c1d95", "#a855f7"),
+            ("99% Invisible", "SiriusXM Podcasts", "Design · Arts", "https://podcasts.apple.com/us/podcast/id394775318", "#9a3412", "#f59e0b"),
+            ("Radiolab", "WNYC Studios", "Science", "https://podcasts.apple.com/us/podcast/id152249110", "#065f46", "#10b981"),
+            ("Acquired", "Ben Gilbert and David Rosenthal", "Business · Technology", "https://podcasts.apple.com/us/podcast/id1050462261", "#064e3b", "#10b981"),
+        ]
+
+        pc_trending_raw = [
+            ("A Great Book with Barack Obama", "Higher Ground", "Revisiting six timeless books with leading writers and thinkers.", "https://pca.st/podcast/mock-obama", "#1e3a8a", "#3b82f6"),
+            ("Machine Gods", "NPR", "How AI systems are reshaping science, power, and everyday work.", "https://pca.st/podcast/mock-machine-gods", "#0c4a6e", "#0284c7"),
+            ("The Rest Is Science", "Goalhanger", "Big scientific questions unpacked with clarity and humour.", "https://pca.st/podcast/mock-science", "#065f46", "#10b981"),
+            ("Paper Trail", "ProPublica", "Investigative reporting following the documents behind major stories.", "https://pca.st/podcast/mock-paper-trail", "#7f1d1d", "#ef4444"),
+            ("The Rest Is History", "Goalhanger", "Tom Holland and Dominic Sandbrook interrogate the past.", "https://pca.st/podcast/mock-trih", "#7c2d12", "#ea580c"),
+        ]
+
+        pc_popular_raw = [
+            ("This American Life", "This American Life", "Weekly public radio storytelling on unexpected themes.", "https://pca.st/podcast/mock-tal", "#831843", "#ec4899"),
+            ("Radiolab", "WNYC Studios", "Curiosity-driven journalism about science and philosophy.", "https://pca.st/podcast/mock-radiolab", "#065f46", "#10b981"),
+            ("Stuff You Should Know", "iHeartPodcasts", "How everything from chaos theory to champagne works.", "https://pca.st/podcast/mock-sysk", "#0c4a6e", "#0284c7"),
+            ("Freakonomics Radio", "Freakonomics Radio", "Discovering the hidden side of everything.", "https://pca.st/podcast/mock-freak", "#14532d", "#22c55e"),
+            ("Darknet Diaries", "Jack Rhysider", "True stories from the dark side of the Internet.", "https://pca.st/podcast/mock-darknet", "#18181b", "#dc2626"),
+        ]
+
+        def _build_spotify(chart_key: str, items: list[tuple[str, str, str, str, str, str]]) -> list[ChartEntry]:
             entries: list[ChartEntry] = []
             for rank, (name, pub, move, show_id, c1, c2) in enumerate(items[: self.limit], start=1):
                 initials = "".join(w[0] for w in name.split()[:2]).upper()
                 entries.append(
                     ChartEntry(
-                        region=region,
+                        region=chart_key,
                         rank=rank,
                         show_id=show_id,
                         show_uri=f"spotify:show:{show_id}",
                         show_name=name,
                         publisher=pub,
-                        description=f"Top {region.upper()} chart podcast hosted by {pub}.",
+                        description=f"Charting podcast hosted by {pub}.",
                         image_url=_svg_data_uri(initials, c1, c2),
                         external_url=f"https://open.spotify.com/show/{show_id}",
                         rank_move=move,
@@ -202,7 +475,34 @@ class MockChartsClient:
                 )
             return entries
 
+        def _build_external(chart_key: str, items: list[tuple[str, str, str, str, str, str]]) -> list[ChartEntry]:
+            entries: list[ChartEntry] = []
+            for rank, (name, pub, desc, ext_url, c1, c2) in enumerate(items[: self.limit], start=1):
+                initials = "".join(w[0] for w in name.split()[:2]).upper()
+                entries.append(
+                    ChartEntry(
+                        region=chart_key,
+                        rank=rank,
+                        show_id="",
+                        show_uri="",
+                        show_name=name,
+                        publisher=pub,
+                        description=desc,
+                        image_url=_svg_data_uri(initials, c1, c2),
+                        external_url=ext_url,
+                        rank_move="UNCHANGED",
+                        fetched_at=now_iso,
+                    )
+                )
+            return entries
+
         return {
-            "gb": _build("gb", uk_raw),
-            "us": _build("us", us_raw),
+            "gb": _build_spotify("gb", uk_raw),
+            "us": _build_spotify("us", us_raw),
+            "spotify_trending_gb": _build_spotify("spotify_trending_gb", trending_uk_raw),
+            "spotify_trending_us": _build_spotify("spotify_trending_us", trending_us_raw),
+            "apple_gb": _build_external("apple_gb", apple_uk_raw),
+            "apple_us": _build_external("apple_us", apple_us_raw),
+            "pocketcasts_trending": _build_external("pocketcasts_trending", pc_trending_raw),
+            "pocketcasts_popular": _build_external("pocketcasts_popular", pc_popular_raw),
         }
